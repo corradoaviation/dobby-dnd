@@ -1,0 +1,30 @@
+# dobby-dnd.service — Dobby's D&D game server (:8788).
+#
+# Install (ask Matt first — this touches the user scheduler):
+#   cp deploy/dobby-dnd.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now dobby-dnd.service
+#
+# Settings come from .env next to server.js (optional). The DM model is the
+# local vLLM server (nemo-vllm.service). The game deliberately does NOT depend
+# on it: it starts either way and just can't answer until the model is back.
+
+[Unit]
+Description=Dobby's D&D game server (:8788)
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.openclaw/workspace-dobby/projects/dobby-dnd
+EnvironmentFile=-%h/.openclaw/workspace-dobby/projects/dobby-dnd/.env
+Environment=HOME=%h
+Environment=PATH=%h/.nvm/versions/node/v26.12.1/bin:/usr/bin:/usr/local/bin:/bin:%h/.local/bin
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+StandardOutput=append:%h/.openclaw/workspace-dobby/projects/dobby-dnd/logs/server.log
+StandardError=append:%h/.openclaw/workspace-dobby/projects/dobby-dnd/logs/server.log
+
+[Install]
+WantedBy=default.target

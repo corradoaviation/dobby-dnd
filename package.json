@@ -1,0 +1,8 @@
+{
+  "name": "dobby-dnd",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser-based D&D-style game with Dobby as the DM. Grid tactical combat + FF flair.",
+  "scripts": { "start": "node server.js" }
+}

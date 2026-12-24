@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dobby's D&amp;D</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="mode-campaigns">
+<header id="top">
+  <div class="brand"><span class="sock">🧦</span> Dobby's D&amp;D</div>
+  <div id="campaign-title"></div>
+  <nav id="topnav">
+    <button id="btn-campaigns" class="ghost" title="Back to saved campaigns">Campaigns</button>
+    <button id="btn-rest" class="ghost" title="Make camp: heal the party">Rest</button>
+    <button id="btn-undo" class="ghost" title="Undo the last story or table change">Undo</button>
+    <button id="btn-export" class="ghost" title="Download this campaign as a file">Export</button>
+    <span id="dm-badge" class="badge" hidden></span>
+    <button id="btn-speed" class="ghost" title="Animation speed">Speed ×1</button>
+    <button id="btn-mute" class="ghost" title="Sound on/off">🔊</button>
+  </nav>
+</header>
+
+<main id="app">
+  <!-- saved campaigns -->
+  <section id="view-campaigns" class="view">
+    <div class="panel narrow">
+      <h1>Saved campaigns</h1>
+      <p class="muted">Everything lives on the server. Resume any time, from any browser on this network.</p>
+      <div id="campaign-list"></div>
+      <div class="row">
+        <input id="new-campaign-name" placeholder="Name your new campaign" maxlength="60">
+        <button id="btn-new-campaign" class="primary">New campaign</button>
+        <label class="filebtn">Import save<input id="import-file" type="file" accept="application/json" hidden></label>
+      </div>
+    </div>
+  </section>
+
+  <!-- character creation -->
+  <section id="view-create" class="view">
+    <div class="panel" id="create-left">
+      <h1>Tell Dobby who you want to be</h1>
+      <p class="muted">Describe your hero in your own words. Dobby writes the sheet. You decide whether to keep it.</p>
+      <textarea id="hero-desc" rows="4" placeholder="e.g. a retired ship captain with a grudge and a very sharp harpoon, who talks too much and never backs down"></textarea>
+      <div class="row">
+        <button id="btn-summon" class="primary">Summon hero</button>
+        <span id="summon-status" class="muted"></span>
+      </div>
+      <div id="hero-preview"></div>
+    </div>
+    <div class="panel" id="create-right">
+      <h2>The party</h2>
+      <div id="roster"></div>
+      <h2>Begin</h2>
+      <input id="campaign-hint" placeholder="Optional: what kind of story? (heist, sea voyage, haunted manor…)" maxlength="200">
+      <button id="btn-start" class="primary big">Begin the campaign</button>
+      <p class="muted small">Up to 4 heroes. More heroes make fights easier; one hero gets a Lone Wolf edge.</p>
+    </div>
+  </section>
+
+  <!-- play -->
+  <section id="view-play" class="view">
+    <div id="play-main">
+      <div id="story-pane">
+        <div id="scene-card"></div>
+        <div id="log"></div>
+        <div id="choices"></div>
+      </div>
+      <div id="combat-pane">
+        <div id="board-wrap">
+          <div id="turn-order"></div>
+          <div id="board-box"><canvas id="board"></canvas></div>
+        </div>
+        <div id="combat-windows">
+          <div id="unit-window" class="ff"></div>
+          <div id="action-window" class="ff"></div>
+          <div id="combat-log" class="ff"></div>
+        </div>
+      </div>
+    </div>
+    <aside id="sidebar"><div id="party"></div></aside>
+    <form id="chat-bar">
+      <textarea id="chat-input" rows="2" placeholder="Talk to Dobby, or say what you do. Start with ! to change the game. Enter sends, Shift+Enter adds a line."></textarea>
+      <button id="btn-send" class="primary">Send</button>
+    </form>
+  </section>
+</main>
+
+<div id="busy" hidden>
+  <div class="busy-box">
+    <div class="spinner"></div>
+    <div id="busy-label">Dobby is thinking…</div>
+    <div id="busy-time" class="muted"></div>
+  </div>
+</div>
+<div id="toasts"></div>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>

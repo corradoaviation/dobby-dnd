@@ -1,0 +1,7 @@
+# secrets and local state never belong in git
+.env
+data/
+logs/
+node_modules/
+__pycache__/
+*.pyc
