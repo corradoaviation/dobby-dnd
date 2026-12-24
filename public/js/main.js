@@ -2,7 +2,7 @@
 
 import * as R from './rules.js';
 import { api, getPasscode, setPasscode } from './api.js';
-import { sfx, isMuted, setMuted } from './audio.js';
+import { sfx, isMuted, setMuted, isMusicMuted, setMusicMuted, playMusic, stopMusic, unlockMusic, pickStoryTrack, pickCombatTrack } from './audio.js';
 import { createBoard } from './render.js';
 import { playEvents, getSpeed, setSpeed } from './anim.js';
 import {
@@ -10,6 +10,7 @@ import {
   renderPreview,
   renderRoster,
   renderScene,
+  inferSceneTheme,
   renderLog,
   renderChoices,
   renderParty,
@@ -38,6 +39,7 @@ const state = {
   animating: false, // engine events are playing
   armed: null, // ability selected, waiting for a target
   itemMenuOpen: false, // combat Item submenu toggle
+  victoryMusicUntil: 0,
   sheetHeroId: null, // Character Sheet modal open for this hero
   levelUpHeroId: null, // FF Level-Up modal open for this hero
   sidebarTab: 'party',
@@ -48,6 +50,27 @@ const state = {
 const isLocked = () => state.busy || state.animating || state.pending;
 
 // ───────────────────────── campaigns ─────────────────────────
+
+function syncMusic() {
+  const c = state.campaign;
+  if (!c) {
+    stopMusic();
+    return;
+  }
+  if (c.combat) {
+    if (c.combat.over && c.combat.outcome === 'victory') {
+      playMusic('victory');
+    } else {
+      playMusic(pickCombatTrack(c.combat));
+    }
+    return;
+  }
+  if (state.victoryMusicUntil && Date.now() < state.victoryMusicUntil) {
+    playMusic('victory');
+    return;
+  }
+  playMusic(pickStoryTrack(inferSceneTheme(c)));
+}
 
 async function showCampaigns() {
   stopPolling();
@@ -262,6 +285,7 @@ function renderPlay() {
   renderJournal($('journal-quests'), $('journal-npcs'), c);
   renderModals();
   $('btn-rest').disabled = !!(c.combat && !c.combat.over) || state.busy;
+  syncMusic();
 }
 
 function openSheet(heroId) {
@@ -563,6 +587,8 @@ async function resolveCombat() {
   const a = res.aftermath;
   if (!a) return;
   if (a.outcome === 'victory') {
+    state.victoryMusicUntil = Date.now() + 18000;
+    playMusic('victory', { fadeMs: 800 });
     const bits = [`+${a.xp} XP`];
     if (a.loot?.length) bits.push(`loot: ${a.loot.join(', ')}`);
     toast(`Victory! ${bits.join(' · ')}`, 'gold');
@@ -576,6 +602,7 @@ async function resolveCombat() {
 }
 
 async function sendChat(text) {
+  state.victoryMusicUntil = 0;
   const t = String(text || '').trim();
   const c = state.campaign;
   if (!t || !c || c.phase !== 'play' || state.busy) return;
@@ -705,9 +732,25 @@ function cycleSpeed() {
   $('btn-speed').textContent = `Speed ×${next}`;
 }
 
+function updateMusicBtn() {
+  const btn = $('btn-music');
+  if (!btn) return;
+  const off = isMusicMuted();
+  btn.textContent = off ? '🎵×' : '🎵';
+  btn.classList.toggle('is-off', off);
+  btn.title = off ? 'Music off (click to enable)' : 'Music on (click to mute)';
+}
+
+function toggleMusic() {
+  unlockMusic();
+  setMusicMuted(!isMusicMuted());
+  updateMusicBtn();
+}
+
 function toggleMute() {
   setMuted(!isMuted());
   $('btn-mute').textContent = isMuted() ? '🔇' : '🔊';
+  updateMusicBtn();
 }
 
 function wire() {
@@ -740,7 +783,14 @@ function wire() {
   $('btn-undo').addEventListener('click', undoLast);
   $('btn-export').addEventListener('click', () => state.campaign && exportSave(state.campaign.id));
   $('btn-speed').addEventListener('click', cycleSpeed);
+  $('btn-music').addEventListener('click', toggleMusic);
   $('btn-mute').addEventListener('click', toggleMute);
+  const onFirstGesture = () => {
+    unlockMusic();
+    syncMusic();
+  };
+  document.addEventListener('pointerdown', onFirstGesture, { once: true });
+  document.addEventListener('keydown', onFirstGesture, { once: true });
   $('btn-new-campaign').addEventListener('click', newCampaign);
   $('btn-summon').addEventListener('click', () => summon());
   $('btn-start').addEventListener('click', startCampaign);

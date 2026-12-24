@@ -152,10 +152,78 @@ function entryNode(e) {
   return h('div', { class: `entry ${e.role}${kind}${e.meta?.retconned ? ' retconned' : ''}` }, e.text);
 }
 
+const SCENE_THEMES = ['tavern', 'forest', 'cave', 'ruins', 'crypt', 'ship', 'temple', 'swamp', 'street', 'lair'];
+const SCENE_THEME_RULES = [
+  ['tavern', /\b(tavern|inn|pub|alehouse|hearth|taproom|bar|cellar|lodge)\b/],
+  ['ship', /\b(ship|deck|harbor|harbour|dock|docks|port|sea|ocean|sail|vessel|pier|galleon|bay|coast)\b/],
+  ['crypt', /\b(crypt|tomb|grave|catacomb|mausoleum|sepulcher|vault|barrow|undead)\b/],
+  ['cave', /\b(cave|cavern|mine|tunnel|grotto|underground|chasm|depths)\b/],
+  ['swamp', /\b(swamp|marsh|bog|fen|mire|bayou|wetland)\b/],
+  ['temple', /\b(temple|shrine|sanctuary|cathedral|chapel|altar|monastery|abbey|church)\b/],
+  ['forest', /\b(forest|wood|woods|grove|glade|jungle|wilds|trees|trail|camp)\b/],
+  ['lair', /\b(lair|volcano|magma|lava|dragon|abyss|throne|citadel|forge)\b/],
+  ['ruins', /\b(ruins|ruin|keep|castle|tower|fort|fortress|dungeon|manor|estate)\b/],
+  ['street', /\b(street|alley|market|city|quarter|town|village|road|den|guild|plaza|square)\b/],
+];
+
+export function inferSceneTheme(campaign) {
+  const explicit = String(campaign?.story?.scene?.theme || campaign?.combat?.theme || '').toLowerCase();
+  if (SCENE_THEMES.includes(explicit)) return explicit;
+  const s = campaign?.story || {};
+  const primary = `${s.scene?.location || ''} ${s.scene?.title || ''}`.toLowerCase();
+  for (const [key, re] of SCENE_THEME_RULES) {
+    if (re.test(primary)) return key;
+  }
+  const secondary = `${s.premise || ''} ${s.scene?.narration || ''}`.toLowerCase();
+  for (const [key, re] of SCENE_THEME_RULES) {
+    if (re.test(secondary)) return key;
+  }
+  return 'tavern';
+}
+
 export function renderScene(root, campaign) {
   const s = campaign.story || {};
-  root.replaceChildren(
-    h('div', { class: 'title' }, s.scene?.title || 'The Beginning'),
+  const theme = inferSceneTheme(campaign);
+  const url = `/assets/art/scenes/${theme}.webp`;
+
+  let bgA = root.querySelector('.scene-bg.layer-a');
+  let bgB = root.querySelector('.scene-bg.layer-b');
+  let scrim = root.querySelector('.scene-scrim');
+  let content = root.querySelector('.scene-content');
+  if (!bgA || !bgB || !scrim || !content) {
+    bgA = h('img', { class: 'scene-bg layer-a', alt: '' });
+    bgB = h('img', { class: 'scene-bg layer-b', alt: '' });
+    bgA.onerror = () => { bgA.classList.remove('visible'); };
+    bgB.onerror = () => { bgB.classList.remove('visible'); };
+    scrim = h('div', { class: 'scene-scrim' });
+    content = h('div', { class: 'scene-content' });
+    root.replaceChildren(bgA, bgB, scrim, content);
+    root.dataset.theme = '';
+    root.dataset.activeLayer = 'a';
+  }
+
+  if (root.dataset.theme !== theme) {
+    const nextKey = root.dataset.activeLayer === 'a' ? 'b' : 'a';
+    const nextImg = nextKey === 'a' ? bgA : bgB;
+    const prevImg = nextKey === 'a' ? bgB : bgA;
+    nextImg.onload = () => {
+      nextImg.classList.add('visible');
+      prevImg.classList.remove('visible');
+    };
+    nextImg.src = url;
+    if (nextImg.complete && nextImg.naturalWidth > 0) {
+      nextImg.classList.add('visible');
+      prevImg.classList.remove('visible');
+    }
+    root.dataset.theme = theme;
+    root.dataset.activeLayer = nextKey;
+  }
+
+  content.replaceChildren(
+    h('div', { class: 'scene-head' },
+      h('div', { class: 'title' }, s.scene?.title || 'The Beginning'),
+      h('span', { class: 'scene-theme-pill' }, theme),
+    ),
     s.scene?.location ? h('div', { class: 'where' }, s.scene.location) : null,
     s.premise ? h('div', { class: 'premise' }, s.premise) : null,
   );

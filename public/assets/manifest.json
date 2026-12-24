@@ -1,0 +1,50 @@
+{
+  "scenes": {
+    "cave": "assets/art/scenes/cave.webp",
+    "crypt": "assets/art/scenes/crypt.webp",
+    "forest": "assets/art/scenes/forest.webp",
+    "lair": "assets/art/scenes/lair.webp",
+    "ruins": "assets/art/scenes/ruins.webp",
+    "ship": "assets/art/scenes/ship.webp",
+    "street": "assets/art/scenes/street.webp",
+    "swamp": "assets/art/scenes/swamp.webp",
+    "tavern": "assets/art/scenes/tavern.webp",
+    "temple": "assets/art/scenes/temple.webp"
+  },
+  "tiles": {
+    "cave": "assets/art/tiles/cave.webp",
+    "crypt": "assets/art/tiles/crypt.webp",
+    "forest": "assets/art/tiles/forest.webp",
+    "lair": "assets/art/tiles/lair.webp",
+    "ruins": "assets/art/tiles/ruins.webp",
+    "ship": "assets/art/tiles/ship.webp",
+    "street": "assets/art/tiles/street.webp",
+    "swamp": "assets/art/tiles/swamp.webp",
+    "tavern": "assets/art/tiles/tavern.webp",
+    "temple": "assets/art/tiles/temple.webp"
+  },
+  "monsters": {
+    "bandit": "assets/art/monsters/bandit.webp",
+    "boss": "assets/art/monsters/boss.webp",
+    "cultist": "assets/art/monsters/cultist.webp",
+    "drake": "assets/art/monsters/drake.webp",
+    "goblin": "assets/art/monsters/goblin.webp",
+    "imp": "assets/art/monsters/imp.webp",
+    "knight": "assets/art/monsters/knight.webp",
+    "kobold": "assets/art/monsters/kobold.webp",
+    "lich": "assets/art/monsters/lich.webp",
+    "ogre": "assets/art/monsters/ogre.webp",
+    "skeleton": "assets/art/monsters/skeleton.webp",
+    "slime": "assets/art/monsters/slime.webp",
+    "spider": "assets/art/monsters/spider.webp",
+    "wolf": "assets/art/monsters/wolf.webp",
+    "wraith": "assets/art/monsters/wraith.webp"
+  },
+  "music": {
+    "battle": "assets/music/battle.mp3",
+    "boss": "assets/music/boss.mp3",
+    "exploration": "assets/music/exploration.mp3",
+    "tavern": "assets/music/tavern.mp3",
+    "victory": "assets/music/victory.mp3"
+  }
+}

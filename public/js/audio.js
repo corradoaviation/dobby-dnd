@@ -1,4 +1,4 @@
-// audio.js — every sound is synthesised with WebAudio. No asset files.
+// audio.js — WebAudio SFX synthesis + crossfading looping RPG music player.
 
 let ctx = null;
 let master = null;
@@ -29,7 +29,183 @@ export function setMuted(v) {
   muted = !!v;
   localStorage.setItem('dobby-dnd-mute', muted ? '1' : '0');
   if (!muted) ensure();
+  applyMusicGain();
 }
+
+// ───────────────────────── looping RPG music ─────────────────────────
+
+const MUSIC_TRACKS = {
+  tavern: '/assets/music/tavern.mp3',
+  exploration: '/assets/music/exploration.mp3',
+  battle: '/assets/music/battle.mp3',
+  boss: '/assets/music/boss.mp3',
+  victory: '/assets/music/victory.mp3',
+};
+
+let musicMuted = localStorage.getItem('dobby-dnd-music-mute') === '1';
+let musicVolume = 0.34;
+let musicUnlocked = false;
+let currentTrack = null;
+let desiredTrack = null;
+let activeAudio = null;
+let fadingOut = [];
+let fadeRaf = null;
+
+function effectiveMusicVol() {
+  return muted || musicMuted ? 0 : musicVolume;
+}
+
+function applyMusicGain() {
+  const target = effectiveMusicVol();
+  if (activeAudio) {
+    activeAudio.volume = target;
+    if (target > 0 && musicUnlocked && activeAudio.paused) {
+      activeAudio.play().catch(() => {});
+    }
+  }
+}
+
+export function isMusicMuted() {
+  return musicMuted;
+}
+
+export function setMusicMuted(v) {
+  musicMuted = !!v;
+  localStorage.setItem('dobby-dnd-music-mute', musicMuted ? '1' : '0');
+  applyMusicGain();
+  if (!musicMuted && musicUnlocked && desiredTrack && (!activeAudio || activeAudio.paused)) {
+    const t = desiredTrack;
+    currentTrack = null;
+    playMusic(t, { fadeMs: 600 });
+  }
+}
+
+export function setMusicVolume(v) {
+  musicVolume = Math.max(0, Math.min(1, Number(v) || 0));
+  applyMusicGain();
+}
+
+export function unlockMusic() {
+  if (musicUnlocked) return;
+  musicUnlocked = true;
+  if (desiredTrack && (!activeAudio || activeAudio.paused)) {
+    const t = desiredTrack;
+    currentTrack = null;
+    playMusic(t, { fadeMs: 900 });
+  }
+}
+
+function stepFades(now) {
+  let more = false;
+  const targetVol = effectiveMusicVol();
+
+  if (activeAudio && activeAudio._fade) {
+    const f = activeAudio._fade;
+    const k = Math.min(1, (now - f.start) / f.dur);
+    activeAudio.volume = Math.max(0, Math.min(1, f.from + (targetVol - f.from) * k));
+    if (k < 1) more = true;
+    else delete activeAudio._fade;
+  }
+
+  for (let i = fadingOut.length - 1; i >= 0; i--) {
+    const a = fadingOut[i];
+    const f = a._fade;
+    const k = Math.min(1, (now - f.start) / f.dur);
+    a.volume = Math.max(0, f.from * (1 - k));
+    if (k >= 1) {
+      a.pause();
+      a.currentTime = 0;
+      delete a._fade;
+      fadingOut.splice(i, 1);
+    } else {
+      more = true;
+    }
+  }
+
+  if (more) fadeRaf = requestAnimationFrame(stepFades);
+  else fadeRaf = null;
+}
+
+function kickFadeLoop() {
+  if (!fadeRaf) fadeRaf = requestAnimationFrame(stepFades);
+}
+
+export function playMusic(trackName, { fadeMs = 1200 } = {}) {
+  const name = trackName && MUSIC_TRACKS[trackName] ? trackName : null;
+  desiredTrack = name;
+
+  if (!name) {
+    stopMusic({ fadeMs });
+    return;
+  }
+  if (currentTrack === name && activeAudio && !activeAudio.paused) return;
+
+  // Defer actual Audio playback until first user interaction so autoplay never errors.
+  if (!musicUnlocked) {
+    currentTrack = null;
+    return;
+  }
+
+  const now = performance.now();
+  if (activeAudio) {
+    activeAudio._fade = { start: now, dur: fadeMs, from: activeAudio.volume };
+    fadingOut.push(activeAudio);
+    activeAudio = null;
+  }
+
+  const a = new Audio(MUSIC_TRACKS[name]);
+  a.loop = true;
+  a.preload = 'auto';
+  a.volume = 0;
+  a._fade = { start: now, dur: fadeMs, from: 0 };
+  activeAudio = a;
+  currentTrack = name;
+
+  const p = a.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch(() => {
+      // Autoplay blocked — wait for next user gesture.
+      if (activeAudio === a) {
+        activeAudio = null;
+        currentTrack = null;
+        musicUnlocked = false;
+      }
+    });
+  }
+  kickFadeLoop();
+}
+
+export function stopMusic({ fadeMs = 900 } = {}) {
+  desiredTrack = null;
+  currentTrack = null;
+  if (!activeAudio) return;
+  const now = performance.now();
+  activeAudio._fade = { start: now, dur: fadeMs, from: activeAudio.volume };
+  fadingOut.push(activeAudio);
+  activeAudio = null;
+  kickFadeLoop();
+}
+
+export function pickStoryTrack(theme) {
+  return theme === 'tavern' ? 'tavern' : 'exploration';
+}
+
+export function pickCombatTrack(combat) {
+  const units = combat?.units || [];
+  const hasBoss = units.some(
+    (u) =>
+      u.side !== 'party' &&
+      u.alive !== false &&
+      (u.boss ||
+        u.isBoss ||
+        u.tier === 'boss' ||
+        u.portrait?.sprite === 'boss' ||
+        /\b(boss|lord|overlord|king|queen|dragon|lich|master|warlord|warden|arch)\b/i.test(u.name || '')),
+  );
+  return hasBoss ? 'boss' : 'battle';
+}
+
+// ───────────────────────── WebAudio SFX ─────────────────────────
 
 function tone({ type = 'sine', f = 440, f2 = null, t = 0.15, vol = 0.3, delay = 0, attack = 0.006 }) {
   const c = ensure();
