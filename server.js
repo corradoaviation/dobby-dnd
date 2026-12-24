@@ -15,6 +15,7 @@ import * as dm from './lib/dm.js';
 import { dmProviderInfo } from './lib/llm.js';
 import { openclawInfo, ping as pingOpenclaw } from './lib/openclaw.js';
 import * as snapshots from './lib/snapshots.js';
+import { grantPartyXp } from './lib/effects.js';
 import {
   applyAction,
   runUntilPartyTurn,
@@ -23,7 +24,12 @@ import {
   unitById,
   rollCheck,
   normalizeCharacter,
-  abilityMod,
+  normalizeItem,
+  equipItem,
+  unequipSlot,
+  derivedStats,
+  useConsumableOutOfCombat,
+  applyLevelUpChoice,
   RULES_VERSION,
 } from './lib/rules-bridge.js';
 
@@ -198,31 +204,36 @@ async function serveStatic(res, pathname) {
 
 // ───────────────────────────── game helpers ─────────────────────────────
 
-const XP_TABLE = [0, 300, 900, 2700, 6500, 14000];
-
 function awardXp(c, xp) {
-  const ups = [];
-  if (!xp) return ups;
-  for (const ch of c.party) {
-    ch.xp = (ch.xp || 0) + xp;
-    while (ch.level < XP_TABLE.length && ch.xp >= XP_TABLE[ch.level]) {
-      ch.level += 1;
-      const gain = Math.max(3, Math.floor(ch.hitDie / 2) + 1 + abilityMod(ch.stats?.con ?? 10));
-      ch.maxHp += gain;
-      ch.hp = Math.min(ch.maxHp, ch.hp + gain);
-      for (const a of ch.abilities) if (a.attackBonus != null) a.attackBonus = Math.min(12, a.attackBonus + 1);
-      ups.push({ id: ch.id, name: ch.name, level: ch.level, hpGain: gain });
-      dm.pushLog(c, 'system', `${ch.name} reaches level ${ch.level}! +${gain} max HP, +1 to attack rolls.`, { kind: 'levelup' });
-    }
-  }
-  return ups;
+  return grantPartyXp(c, xp);
 }
 
 function addLoot(c, loot) {
   if (!loot?.length || !c.party[0]) return;
   const holder = c.party[0];
-  holder.inventory = [...(holder.inventory || []), ...loot].slice(0, 16);
-  dm.pushLog(c, 'system', `${holder.name} picks up: ${loot.join(', ')}`, { kind: 'item' });
+  holder.inventory = Array.isArray(holder.inventory) ? holder.inventory : [];
+  const names = [];
+  for (let i = 0; i < loot.length; i++) {
+    const it = normalizeItem(loot[i], holder.inventory.length + i);
+    if (it.type === 'consumable') {
+      const ex = holder.inventory.find((x) => x && x.type === 'consumable' && x.name.toLowerCase() === it.name.toLowerCase());
+      if (ex) ex.quantity = Math.min(99, (ex.quantity || 1) + (it.quantity || 1));
+      else holder.inventory.push(it);
+    } else {
+      if (holder.inventory.some((x) => x.id === it.id)) it.id = `${it.id}_${Date.now().toString(36).slice(-3)}`;
+      holder.inventory.push(it);
+    }
+    names.push(it.name);
+  }
+  holder.inventory = holder.inventory.slice(0, 24);
+  if (names.length) dm.pushLog(c, 'system', `${holder.name} picks up: ${names.join(', ')}`, { kind: 'item' });
+}
+
+function syncHeroItemsFromUnit(ch, unit) {
+  if (!ch || !unit) return;
+  const nonConsumables = (ch.inventory || []).filter((it) => it && it.type !== 'consumable');
+  const remaining = (unit.items || []).filter((it) => it && (it.quantity || 0) > 0);
+  ch.inventory = [...nonConsumables, ...remaining].slice(0, 24);
 }
 
 function startCombat(c, encounter) {
@@ -276,7 +287,10 @@ async function finalizeCombat(c) {
     if (u.side !== 'party') continue;
     const ch = c.party.find((p) => p.id === u.chId);
     if (!ch) continue;
-    ch.hp = Math.max(1, Math.min(ch.maxHp, u.hp));
+    const eff = derivedStats(ch).effective;
+    ch.hp = Math.max(1, Math.min(eff.maxHp, u.hp));
+    if (u.mp != null) ch.mp = Math.max(0, Math.min(eff.maxMp, u.mp));
+    syncHeroItemsFromUnit(ch, u);
     ch.spentRest = {};
     for (const a of u.abilities) {
       if (a.recharge === 'rest' && a.uses != null) ch.spentRest[a.id] = Math.max(0, a.usesLeft ?? a.uses);
@@ -356,7 +370,8 @@ function sanitizeImport(obj) {
 
 function validAction(a) {
   if (!a || typeof a !== 'object') return false;
-  if (!['move', 'ability', 'guard', 'endTurn', 'flee'].includes(a.type)) return false;
+  if (!['move', 'ability', 'item', 'guard', 'endTurn', 'flee'].includes(a.type)) return false;
+  if (a.type === 'item' && typeof a.itemId !== 'string') return false;
   if (typeof a.unitId !== 'string') return false;
   const cell = (v) => v && Number.isInteger(v.x) && Number.isInteger(v.y);
   if (a.type === 'move' && !cell(a.to)) return false;
@@ -370,7 +385,11 @@ function validAction(a) {
 async function loadCampaign(id) {
   if (!/^[a-zA-Z0-9_-]{6,64}$/.test(id)) throw httpError(400, 'bad campaign id');
   try {
-    return await store.get(id);
+    const c = await store.get(id);
+    if (Array.isArray(c.party)) {
+      c.party = c.party.map((p, i) => normalizeCharacter(p, i));
+    }
+    return c;
   } catch (err) {
     if (err.code === 'ENOENT') throw httpError(404, 'campaign not found');
     throw err;
@@ -388,7 +407,7 @@ const routes = {
       body: {
         ok: true,
         rules: RULES_VERSION,
-        dm: { provider: info.provider, model: info.model, thinking: info.thinking },
+        dm: { provider: info.provider, model: info.model, thinking: info.thinking, mode: dm.dmMode() },
         openclaw: { ...oc, gatewayOk: !!gateway.ok },
         passcodeRequired: !!PASSCODE,
       },
@@ -538,6 +557,12 @@ const routes = {
     result.characterName = ch.name;
     dm.pendingCheckResult(c, result);
     c.stats.checks = (c.stats.checks || 0) + 1;
+    if (!result.success) {
+      c.story.recentFailedChecks = [
+        ...(c.story.recentFailedChecks || []),
+        { skill: pending.skill, dc: pending.dc, scene: c.story.scene?.title || '' },
+      ].slice(-6);
+    }
     dm.pushLog(
       c,
       'system',
@@ -570,6 +595,10 @@ const routes = {
     const combatBefore = JSON.parse(JSON.stringify(combat));
     const res = applyAction(combat, action, Math.random);
     if (!res.ok) return { status: 400, body: { error: res.error, events: res.events } };
+    if (action.type === 'item') {
+      const ch = c.party.find((p) => p.id === u.chId);
+      if (ch) syncHeroItemsFromUnit(ch, u);
+    }
     const events = [...res.events];
     if (!combat.over) events.push(...runUntilPartyTurn(combat, Math.random));
     if (combat.over) events.push({ type: 'combat_over', outcome: combat.over });
@@ -604,7 +633,9 @@ const routes = {
     if (c.combat?.over) await finalizeCombat(c);
     if (c.combat) throw httpError(409, 'no resting in the middle of a battle');
     for (const ch of c.party) {
-      ch.hp = ch.maxHp;
+      const eff = derivedStats(ch).effective;
+      ch.hp = eff.maxHp;
+      ch.mp = eff.maxMp;
       ch.spentRest = {};
     }
     await snapshots.snapshot(c);
@@ -620,6 +651,107 @@ const routes = {
     await store.save(c);
     return { status: 200, body: { campaign: c, events, combatBefore, ms: r.ms } };
   },
+
+  'POST /api/campaigns/:id/combat/action': async (ctx) => routes['POST /api/campaigns/:id/action'](ctx),
+
+  'POST /api/campaigns/:id/chat/stream': async ({ params, body, ip, res }) => {
+    if (!rateLimit(ip)) throw httpError(429, 'slow down a moment');
+    const c = await loadCampaign(params.id);
+    if (c.phase !== 'play') throw httpError(409, 'start the campaign first');
+    const text = String(body.text || '').trim().slice(0, 2000);
+    if (!text) throw httpError(400, 'say something');
+
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+    });
+    const sendEvt = (evt, data) => {
+      if (!res.writableEnded) res.write(`event: ${evt}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      let events = [];
+      let combatBefore = null;
+      let aftermath = null;
+      if (c.combat?.over) {
+        aftermath = await finalizeCombat(c);
+      }
+      const kind = /^\s*!/.test(text) ? 'director' : body.kind === 'continue' ? 'continue' : c.combat && !c.combat.over ? 'combat_chat' : 'say';
+      const combatSnapshot = c.combat ? JSON.parse(JSON.stringify(c.combat)) : null;
+      await snapshots.snapshot(c);
+      const r = await withLLM(() => dm.agentTurn(c, { text, kind, onToken: (delta) => sendEvt('token', { text: delta }) }));
+      if (!r.ok) {
+        sendEvt('error', { error: `The Dungeon Master went quiet: ${r.error}` });
+        res.end();
+        return { status: 0 };
+      }
+      events = [...(r.events || [])];
+      if (r.encounter) {
+        const started = combatStartEvents(startCombat(c, r.encounter));
+        events = [...events, ...started.events];
+        combatBefore = started.before;
+      } else if (combatSnapshot && events.length) {
+        combatBefore = combatSnapshot;
+      }
+      await store.save(c);
+      sendEvt('done', { campaign: c, events, combatBefore, aftermath, via: r.via, rejected: r.rejected || [], ms: r.ms });
+      res.end();
+    } catch (err) {
+      sendEvt('error', { error: err.message || 'stream failed' });
+      res.end();
+    }
+    return { status: 0 };
+  },
+
+  'POST /api/campaigns/:id/story/stream': async (ctx) => routes['POST /api/campaigns/:id/chat/stream'](ctx),
+
+  'POST /api/campaigns/:id/heroes/:heroId/equip': async ({ params, body }) => {
+    const c = await loadCampaign(params.id);
+    if (c.combat && !c.combat.over) throw httpError(409, 'cannot change equipment during active combat');
+    const ch = (c.party || []).find((p) => p.id === params.heroId);
+    if (!ch) throw httpError(404, 'no such hero');
+    await snapshots.snapshot(c);
+    let r;
+    if (body.unequip || (!body.itemId && body.slot)) {
+      r = unequipSlot(ch, String(body.slot || ''));
+      if (!r.ok) throw httpError(400, r.error);
+      dm.pushLog(c, 'system', `${ch.name} unequips ${r.item?.name || r.slot}.`, { kind: 'item' });
+    } else {
+      r = equipItem(ch, String(body.itemId || ''), body.slot || null);
+      if (!r.ok) throw httpError(400, r.error);
+      dm.pushLog(c, 'system', `${ch.name} equips ${r.item.name} (${r.slot}).`, { kind: 'item' });
+    }
+    await store.save(c);
+    return { status: 200, body: { campaign: c, hero: ch, derived: derivedStats(ch) } };
+  },
+
+  'POST /api/campaigns/:id/heroes/:heroId/use-item': async ({ params, body }) => {
+    const c = await loadCampaign(params.id);
+    if (c.combat && !c.combat.over) throw httpError(409, 'use the combat Item menu during battle');
+    const ch = (c.party || []).find((p) => p.id === params.heroId);
+    if (!ch) throw httpError(404, 'no such hero');
+    const target = body.targetHeroId ? (c.party || []).find((p) => p.id === body.targetHeroId) : ch;
+    if (!target) throw httpError(404, 'no such target hero');
+    await snapshots.snapshot(c);
+    const r = useConsumableOutOfCombat(ch, String(body.itemId || ''), target, Math.random);
+    if (!r.ok) throw httpError(400, r.error);
+    dm.pushLog(c, 'system', r.message, { kind: 'item' });
+    await store.save(c);
+    return { status: 200, body: { campaign: c, hero: ch, message: r.message } };
+  },
+
+  'POST /api/campaigns/:id/heroes/:heroId/levelup': async ({ params, body }) => {
+    const c = await loadCampaign(params.id);
+    const ch = (c.party || []).find((p) => p.id === params.heroId);
+    if (!ch) throw httpError(404, 'no such hero');
+    await snapshots.snapshot(c);
+    const r = applyLevelUpChoice(ch, String(body.choiceId || ''));
+    if (!r.ok) throw httpError(400, r.error);
+    dm.pushLog(c, 'system', `★ ${ch.name} chose ${r.chosen.title} (${r.chosen.summary})!`, { kind: 'levelup' });
+    await store.save(c);
+    return { status: 200, body: { campaign: c, hero: ch, chosen: r.chosen } };
+  },
 };
 
 function matchRoute(method, pathname) {
@@ -629,11 +761,19 @@ function matchRoute(method, pathname) {
   if (segs[0] !== 'api' || segs[1] !== 'campaigns' || segs.length < 3) return null;
   const id = segs[2];
   const rest = segs.slice(3);
-  const key = rest.length ? `${method} /api/campaigns/:id/${rest.join('/')}` : `${method} /api/campaigns/:id`;
+  const params = { id };
+  let key;
+  if (rest[0] === 'party' && rest[1]) {
+    params.chId = decodeURIComponent(rest[1]);
+    key = `${method} /api/campaigns/:id/party/:chId`;
+  } else if (rest[0] === 'heroes' && rest[1] && rest[2]) {
+    params.heroId = decodeURIComponent(rest[1]);
+    key = `${method} /api/campaigns/:id/heroes/:heroId/${rest.slice(2).join('/')}`;
+  } else {
+    key = rest.length ? `${method} /api/campaigns/:id/${rest.join('/')}` : `${method} /api/campaigns/:id`;
+  }
   const handler = routes[key];
   if (!handler) return null;
-  const params = { id };
-  if (rest[0] === 'party' && rest[1]) params.chId = decodeURIComponent(rest[1]);
   return { handler, params };
 }
 

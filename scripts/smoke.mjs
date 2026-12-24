@@ -161,6 +161,89 @@ try {
     check('combat eventually triggered', false, 'DM never started a fight in 4 turns');
   }
 
+
+  // ── RPG Systems Checks: starter gear, equip/unequip, combat Item, level-up, streaming, legacy migration ──
+  const curCamp = (await j('GET', `/api/campaigns/${id}`)).data?.campaign;
+  const hero = curCamp?.party?.[0];
+  check('starter gear equipped on creation', !!hero?.equipment?.weapon && !!hero?.equipment?.body, `weapon=${hero?.equipment?.weapon} body=${hero?.equipment?.body}`);
+
+  // Unequip weapon -> atkBonus drops, re-equip -> atkBonus returns
+  if (hero?.equipment?.weapon) {
+    const wId = hero.equipment.weapon;
+    const beforeAtk = R.derivedStats(hero).effective.atkBonus;
+    const ueq = await j('POST', `/api/campaigns/${id}/heroes/${hero.id}/equip`, { slot: 'weapon', unequip: true });
+    check('unequip weapon API', ueq.status === 200 && !ueq.data?.hero?.equipment?.weapon, `atk ${beforeAtk} -> ${ueq.data?.derived?.effective?.atkBonus}`);
+    const eq = await j('POST', `/api/campaigns/${id}/heroes/${hero.id}/equip`, { itemId: wId, slot: 'weapon' });
+    check('equip weapon API restores stats', eq.status === 200 && eq.data?.hero?.equipment?.weapon === wId && eq.data?.derived?.effective?.atkBonus === beforeAtk);
+  }
+
+  // Test out-of-combat consumable use (Healing Potion)
+  const potion = (hero?.inventory || []).find((it) => it.type === 'consumable');
+  if (potion) {
+    const qtyBefore = potion.quantity || 1;
+    const uRes = await j('POST', `/api/campaigns/${id}/heroes/${hero.id}/use-item`, { itemId: potion.id });
+    const afterPot = (uRes.data?.hero?.inventory || []).find((it) => it.id === potion.id);
+    const qtyAfter = afterPot ? afterPot.quantity : 0;
+    check('use-item out of combat', uRes.status === 200 && qtyAfter === qtyBefore - 1, `qty ${qtyBefore} -> ${qtyAfter}`);
+  }
+
+  // Test legacy save migration via /api/import
+  const legacySave = {
+    name: 'Legacy Migration Check',
+    phase: 'play',
+    party: [{
+      id: 'ch_legacy_renn',
+      name: 'Renn',
+      race: 'Human',
+      class: 'Rogue',
+      level: 1,
+      xp: 350,
+      maxHp: 12,
+      hp: 12,
+      ac: 13,
+      speed: 6,
+      stats: { str: 10, dex: 16, con: 12, int: 12, wis: 10, cha: 12 },
+      inventory: ['Rusty Dagger', 'Brass Coin Purse', 'Wine Stained Map', 'Healing Potion'],
+      abilities: [{ name: 'Dagger', kind: 'melee', range: 1, attackBonus: 5, damage: '1d6+3', damageType: 'piercing', anim: 'pierce' }],
+      pendingLevelUp: { level: 2, choices: R.buildLevelUpChoices({ name: 'Renn', class: 'Rogue', level: 2 }) },
+    }],
+    story: { premise: 'Legacy test', scene: { title: 'Den', location: 'Alley', narration: 'Hi' }, choices: [], log: [], flags: {} },
+  };
+  const legRes = await j('POST', '/api/import', { campaign: legacySave });
+  const legId = legRes.data?.campaign?.id;
+  const legHero = legRes.data?.campaign?.party?.[0];
+  const legDagger = (legHero?.inventory || []).find((it) => it.name === 'Rusty Dagger');
+  const legPot = (legHero?.inventory || []).find((it) => it.name === 'Healing Potion');
+  check('legacy save string items migrated', legRes.status === 201 && legDagger?.slot === 'weapon' && legPot?.type === 'consumable', JSON.stringify((legHero?.inventory || []).map((i) => `${i.name}:${i.type}/${i.slot}`)));
+
+  // Test FF-style Level-Up choice API on legacy hero
+  if (legId && legHero) {
+    const luRes = await j('POST', `/api/campaigns/${legId}/heroes/${legHero.id}/levelup`, { choiceId: 'vitality' });
+    check('levelup choice API applies upgrade', luRes.status === 200 && !luRes.data?.hero?.pendingLevelUp && luRes.data?.hero?.maxHp === 18 && luRes.data?.hero?.ac === 14);
+    // Test combat Item action directly in rules engine
+    const cbTest = R.createCombat({ party: [luRes.data.hero], encounter: { title: 'Pot Test', theme: 'cave', enemies: [{ name: 'Rat', count: 1, hp: 10, ac: 10, speed: 5, ai: 'melee' }] }, seed: 42 });
+    const pUnit = cbTest.units.find((u) => u.side === 'party');
+    cbTest.order = [pUnit.id, ...cbTest.order.filter((x) => x !== pUnit.id)];
+    cbTest.turn = 0;
+    pUnit.hp = 5;
+    pUnit.acted = false;
+    const potInCb = pUnit.items.find((it) => it.type === 'consumable');
+    const cbAct = R.applyAction(cbTest, { type: 'item', unitId: pUnit.id, itemId: potInCb.id, targetId: pUnit.id });
+    check('combat Item action heals hero', cbAct.ok && pUnit.hp > 5 && cbAct.events.some((e) => e.type === 'heal'), `hp 5 -> ${pUnit.hp}`);
+    await j('DELETE', `/api/campaigns/${legId}`).catch(() => {});
+  }
+
+  // Test SSE streaming endpoint
+  const tStream = Date.now();
+  const sRes = await fetch(`${BASE}/api/campaigns/${id}/chat/stream`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'I check the shadows and catch my breath.' }),
+  });
+  const sText = await sRes.text();
+  const streamMs = Date.now() - tStream;
+  check('SSE /chat/stream emits token + done events', sRes.status === 200 && sText.includes('event: token') && sText.includes('event: done'), `${streamMs}ms`);
+
   // export + import round trip
   r = await j('GET', `/api/campaigns/${id}/export`);
   const exported = r.data;

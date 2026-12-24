@@ -1,7 +1,7 @@
 // ui.js — DOM panels. Everything is built with text nodes; nothing user-supplied is ever innerHTML'd.
 
 import { paintPortrait } from './portrait.js';
-import { condInfo, unitAC } from './rules.js';
+import { condInfo, unitAC, abilityMod, derivedStats, getEquippedItems, isItemEquipped, EQUIPMENT_SLOTS, xpForNextLevel } from './rules.js';
 
 const STATS = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 
@@ -183,40 +183,477 @@ export function renderChoices(root, campaign, handlers, { disabled = false } = {
   }
 }
 
-// ───────────────────────── party sidebar ─────────────────────────
+// ───────────────────────── party sidebar & journal ─────────────────────────
 
-export function renderParty(root, campaign, { activeUnitId = null, combat = campaign.combat } = {}) {
+const SLOT_META = {
+  weapon: { label: 'Weapon', icon: '⚔' },
+  offhand: { label: 'Offhand', icon: '🛡' },
+  head: { label: 'Head', icon: '🪖' },
+  body: { label: 'Body', icon: '🥋' },
+  accessory: { label: 'Accessory', icon: '💍' },
+};
+
+function statChips(stats) {
+  if (!stats || typeof stats !== 'object') return [];
+  const labels = { atkBonus: 'ATK', dmgBonus: 'DMG', acBonus: 'AC', maxHpBonus: 'HP', speedBonus: 'SPD', spellBonus: 'SPELL' };
+  const chips = [];
+  for (const [k, v] of Object.entries(stats)) {
+    if (!v) continue;
+    chips.push(h('span', { class: 'stat-chip' }, `${v > 0 ? '+' : ''}${v} ${labels[k] || k}`));
+  }
+  return chips;
+}
+
+function effectLabel(eff) {
+  if (!eff) return '';
+  if (eff.kind === 'heal') return `Heal ${eff.dice || '2d4+2'} HP`;
+  if (eff.kind === 'mp') return `+${eff.amount || 10} MP & refresh skill`;
+  if (eff.kind === 'limit') return `+${eff.amount || 35}% Limit gauge`;
+  if (eff.kind === 'cleanse') return 'Cleanse ailments';
+  if (eff.kind === 'buff') return `Grant ${eff.condition || 'shielded'} (${eff.duration || 2}t)`;
+  return '';
+}
+
+export function renderParty(root, campaign, { activeUnitId = null, combat = campaign.combat, onInspect = null, onLevelUp = null } = {}) {
   root.replaceChildren();
   const cb = combat;
   const byCh = new Map((cb?.units || []).filter((u) => u.side === 'party').map((u) => [u.chId, u]));
   for (const p of campaign.party || []) {
     const u = byCh.get(p.id);
+    const eff = derivedStats(p).effective;
     const hp = u ? u.hp : p.hp;
-    const maxHp = u ? u.maxHp : p.maxHp;
-    const ratio = Math.max(0, Math.min(1, hp / maxHp));
+    const maxHp = u ? u.maxHp : eff.maxHp;
+    const ac = u ? unitAC(u) : eff.ac;
+    const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+    const nextXp = xpForNextLevel(p.level);
+    const xpRatio = Math.max(0, Math.min(1, (p.xp || 0) / Math.max(1, nextXp)));
+    const eq = getEquippedItems(p);
     const canvas = h('canvas', { class: 'portrait', width: 56, height: 56 });
     const conds = (u?.conditions || []).map((c) => `${condInfo(c.name).icon} ${condInfo(c.name).label}`);
-    root.append(
+    const card = h(
+      'div',
+      {
+        class: `hero-card${u && activeUnitId === u.id ? ' active' : ''}${u && !u.alive ? ' down' : ''}`,
+        onclick: () => onInspect && onInspect(p.id),
+      },
+      canvas,
       h(
         'div',
-        { class: `hero-card${u && activeUnitId === u.id ? ' active' : ''}${u && !u.alive ? ' down' : ''}` },
-        canvas,
+        {},
+        h('div', { class: 'name' }, p.name),
+        h('div', { class: 'sub' }, `${p.race} ${p.class} · L${p.level} · AC ${ac}`),
+        h('div', { class: `bar hp${ratio < 0.25 ? ' low' : ratio < 0.5 ? ' mid' : ''}` }, h('i', { style: `width:${Math.round(ratio * 100)}%` })),
+        h('div', { class: 'sub' }, `HP ${hp}/${maxHp}${u && u.alive ? ` · move ${Math.max(0, Math.floor(u.moveLeft))}` : ''}${u && !u.alive ? ' · DOWN' : ''}`),
+        u ? h('div', { class: 'bar limit' }, h('i', { style: `width:${Math.min(100, Math.round(u.limit || 0))}%` })) : null,
+        u ? h('div', { class: 'sub' }, (u.limit || 0) >= 100 ? '★ LIMIT BREAK ready' : `Limit ${Math.round(u.limit || 0)}%`) : null,
+        !u ? h('div', { class: 'bar xp' }, h('i', { style: `width:${Math.round(xpRatio * 100)}%` })) : null,
+        !u ? h('div', { class: 'sub' }, `XP ${p.xp || 0}/${nextXp}`) : null,
+        eq.weapon ? h('div', { class: 'hero-gear-pill' }, `⚔ ${eq.weapon.name}`) : null,
+        conds.length ? h('div', { class: 'conds' }, conds.join(' · ')) : null,
         h(
           'div',
-          {},
-          h('div', { class: 'name' }, p.name),
-          h('div', { class: 'sub' }, `${p.race} ${p.class} · L${p.level} · AC ${u ? unitAC(u) : p.ac}`),
-          h('div', { class: `bar hp${ratio < 0.25 ? ' low' : ratio < 0.5 ? ' mid' : ''}` }, h('i', { style: `width:${Math.round(ratio * 100)}%` })),
-          h('div', { class: 'sub' }, `HP ${hp}/${maxHp}${u && u.alive ? ` · move ${Math.max(0, Math.floor(u.moveLeft))}` : ''}${u && !u.alive ? ' · DOWN' : ''}`),
-          u ? h('div', { class: 'bar limit' }, h('i', { style: `width:${Math.min(100, Math.round(u.limit || 0))}%` })) : null,
-          u ? h('div', { class: 'sub' }, (u.limit || 0) >= 100 ? '★ LIMIT BREAK ready' : `Limit ${Math.round(u.limit || 0)}%`) : null,
-          conds.length ? h('div', { class: 'conds' }, conds.join(' · ')) : null,
+          { class: 'hero-actions' },
+          h(
+            'button',
+            {
+              class: 'mini-btn',
+              type: 'button',
+              onclick: (ev) => { ev.stopPropagation(); onInspect && onInspect(p.id); },
+            },
+            '⚔ Sheet / Gear',
+          ),
+          p.pendingLevelUp
+            ? h(
+                'button',
+                {
+                  class: 'mini-btn lvl-glow',
+                  type: 'button',
+                  onclick: (ev) => { ev.stopPropagation(); onLevelUp && onLevelUp(p.id); },
+                },
+                '★ LEVEL UP',
+              )
+            : null,
         ),
       ),
     );
+    root.append(card);
     paintPortrait(canvas, { portrait: p.portrait, side: 'party' });
   }
   if (!campaign.party?.length) root.append(h('p', { class: 'muted' }, 'No heroes.'));
+}
+
+export function renderJournal(questsRoot, npcsRoot, campaign) {
+  const quests = campaign.story?.quests || [];
+  const npcs = campaign.story?.npcs || [];
+  const qCount = document.getElementById('tab-quests-count');
+  const nCount = document.getElementById('tab-npcs-count');
+  const activeQuests = quests.filter((q) => !['completed', 'done', 'failed'].includes(String(q.status || 'open').toLowerCase()));
+  if (qCount) qCount.textContent = String(activeQuests.length || quests.length);
+  if (nCount) nCount.textContent = String(npcs.length);
+
+  if (questsRoot) {
+    questsRoot.replaceChildren();
+    if (!quests.length) {
+      questsRoot.append(h('p', { class: 'muted small' }, 'No tracked quests yet. Explore or talk to NPCs to pick up leads.'));
+    } else {
+      for (const q of quests) {
+        const st = String(q.status || 'open').toLowerCase();
+        questsRoot.append(
+          h(
+            'div',
+            { class: 'journal-card' },
+            h('div', { class: 'j-head' }, h('span', {}, q.title), h('span', { class: `j-status ${st}` }, st)),
+            q.note ? h('div', { class: 'j-note' }, q.note) : null,
+          ),
+        );
+      }
+    }
+  }
+
+  if (npcsRoot) {
+    npcsRoot.replaceChildren();
+    if (!npcs.length) {
+      npcsRoot.append(h('p', { class: 'muted small' }, 'No NPCs recorded yet.'));
+    } else {
+      for (const n of npcs) {
+        npcsRoot.append(
+          h(
+            'div',
+            { class: 'journal-card' },
+            h('div', { class: 'j-head' }, h('span', {}, n.name)),
+            n.note ? h('div', { class: 'j-note' }, n.note) : null,
+          ),
+        );
+      }
+    }
+  }
+}
+
+// ───────────────────────── character sheet & equipment modal ─────────────────────────
+
+export function renderCharacterSheet(root, campaign, heroId, handlers) {
+  if (!heroId || !campaign) {
+    root.hidden = true;
+    root.replaceChildren();
+    return;
+  }
+  const party = campaign.party || [];
+  const hero = party.find((p) => p.id === heroId) || party[0];
+  if (!hero) {
+    root.hidden = true;
+    return;
+  }
+  const inCombat = !!(campaign.combat && !campaign.combat.over);
+  const cbUnit = campaign.combat?.units?.find((u) => u.chId === hero.id) || null;
+  const { base, bonus, effective } = derivedStats(hero);
+  const eq = getEquippedItems(hero);
+  const nextXp = xpForNextLevel(hero.level);
+  const hp = cbUnit ? cbUnit.hp : hero.hp;
+  const maxHp = cbUnit ? cbUnit.maxHp : effective.maxHp;
+  const mp = cbUnit ? (cbUnit.mp ?? effective.maxMp) : (hero.mp ?? effective.maxMp);
+  const limit = cbUnit ? Math.round(cbUnit.limit || 0) : 0;
+
+  const portrait = h('canvas', { class: 'portrait', width: 76, height: 76 });
+  const fmtMod = (v) => {
+    const m = abilityMod(v);
+    return m >= 0 ? `+${m}` : String(m);
+  };
+
+  // Equipment paper-doll slots
+  const eqGrid = h('div', { class: 'equip-grid' });
+  for (const slot of EQUIPMENT_SLOTS) {
+    const meta = SLOT_META[slot];
+    const item = eq[slot];
+    eqGrid.append(
+      h(
+        'div',
+        { class: `equip-slot${item ? ` filled rarity-${item.rarity || 'common'}` : ''}` },
+        h('div', { class: 'slot-icon' }, meta.icon),
+        h(
+          'div',
+          {},
+          h('div', { class: 'slot-name' }, meta.label),
+          item
+            ? h('div', { class: `item-name rarity-text-${item.rarity || 'common'}` }, item.name)
+            : h('div', { class: 'item-empty' }, 'Empty slot'),
+          item && statChips(item.stats).length ? h('div', { class: 'stat-chips' }, ...statChips(item.stats)) : null,
+        ),
+        item
+          ? h(
+              'button',
+              {
+                class: 'ghost',
+                type: 'button',
+                disabled: inCombat,
+                title: inCombat ? 'Cannot change gear during combat' : `Unequip ${item.name}`,
+                onclick: () => handlers.onUnequip(hero.id, slot),
+              },
+              'Unequip',
+            )
+          : h('span', { class: 'muted small' }, '—'),
+      ),
+    );
+  }
+
+  // Backpack / Inventory (unequipped items)
+  const invList = h('div', { class: 'inv-list' });
+  const backpack = (hero.inventory || []).filter((it) => it && !isItemEquipped(hero, it.id));
+  if (!backpack.length) {
+    invList.append(h('p', { class: 'muted small' }, 'Backpack is empty. Loot, trade, or ask Dobby to find gear!'));
+  } else {
+    for (const it of backpack) {
+      const chips = statChips(it.stats);
+      const effText = it.type === 'consumable' ? effectLabel(it.effect) : '';
+      let actionBtn = null;
+      if (it.slot) {
+        actionBtn = h(
+          'button',
+          {
+            class: 'primary',
+            type: 'button',
+            disabled: inCombat,
+            title: inCombat ? 'Cannot equip during combat' : `Equip in ${it.slot} slot`,
+            onclick: () => handlers.onEquip(hero.id, it.id, it.slot),
+          },
+          `Equip (${SLOT_META[it.slot]?.label || it.slot})`,
+        );
+      } else if (it.type === 'consumable') {
+        actionBtn = h(
+          'button',
+          {
+            class: 'primary',
+            type: 'button',
+            disabled: inCombat,
+            title: inCombat ? 'Use the Item button in combat' : `Use ${it.name}`,
+            onclick: () => handlers.onUseItem(hero.id, it.id),
+          },
+          'Use',
+        );
+      }
+      invList.append(
+        h(
+          'div',
+          { class: `inv-row rarity-${it.rarity || 'common'}` },
+          h(
+            'div',
+            {},
+            h(
+              'div',
+              { class: 'inv-title' },
+              h('span', { class: `rarity-text-${it.rarity || 'common'}` }, `${it.name}${it.quantity > 1 ? ` ×${it.quantity}` : ''}`),
+              h('span', { class: 'type-chip' }, it.slot || it.type),
+            ),
+            chips.length ? h('div', { class: 'stat-chips' }, ...chips) : null,
+            effText ? h('div', { class: 'stat-chips' }, h('span', { class: 'stat-chip' }, effText)) : null,
+            it.description ? h('div', { class: 'inv-desc' }, it.description) : null,
+          ),
+          actionBtn,
+        ),
+      );
+    }
+  }
+
+  // Abilities
+  const abGrid = h('div', { class: 'ab-grid' });
+  for (const a of hero.abilities || []) {
+    abGrid.append(
+      h(
+        'div',
+        { class: 'ab-card' },
+        h('div', { class: 'ab-head' }, h('span', {}, `${a.kind === 'limit' ? '★ ' : ''}${a.name}`), h('span', { class: 'type-chip' }, a.kind)),
+        h('div', { class: 'ab-meta' }, abilityMeta(a)),
+        a.desc ? h('div', { class: 'ab-desc' }, a.desc) : null,
+      ),
+    );
+  }
+
+  const derivedRow = [
+    { label: 'AC', val: effective.ac, b: bonus.acBonus },
+    { label: 'Max HP', val: effective.maxHp, b: bonus.maxHpBonus },
+    { label: 'ATK Gear', val: `+${effective.atkBonus}`, b: bonus.atkBonus },
+    { label: 'DMG Gear', val: `+${effective.dmgBonus}`, b: bonus.dmgBonus },
+    { label: 'Speed', val: effective.speed, b: bonus.speedBonus },
+    { label: 'Spell Gear', val: `+${effective.spellBonus}`, b: bonus.spellBonus },
+  ];
+
+  const dialog = h(
+    'div',
+    { class: 'sheet-dialog', onclick: (ev) => ev.stopPropagation() },
+    h(
+      'div',
+      { class: 'sheet-topbar' },
+      h(
+        'div',
+        { class: 'sheet-hero-tabs' },
+        ...party.map((p) =>
+          h(
+            'button',
+            {
+              class: `sheet-hero-tab${p.id === hero.id ? ' active' : ''}`,
+              type: 'button',
+              onclick: () => handlers.onSelectHero(p.id),
+            },
+            `${p.name} (L${p.level})`,
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        hero.pendingLevelUp
+          ? h('button', { class: 'primary', type: 'button', onclick: () => handlers.onOpenLevelUp(hero.id) }, '★ Pick Level-Up Upgrade')
+          : null,
+        h('button', { class: 'ghost', type: 'button', onclick: handlers.onClose }, '✕ Close'),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'sheet-header' },
+      portrait,
+      h(
+        'div',
+        {},
+        h('div', { class: 'sheet-title' }, hero.name, h('span', { class: 'type-chip' }, `Level ${hero.level}`)),
+        h('div', { class: 'sheet-sub' }, `${hero.race} ${hero.class}${hero.bio ? ` — ${hero.bio}` : ''}`),
+        h(
+          'div',
+          { class: 'sheet-bars' },
+          h(
+            'div',
+            { class: 'sheet-bar-item' },
+            `HP ${hp}/${maxHp}`,
+            h('div', { class: 'bar hp' }, h('i', { style: `width:${Math.round(Math.min(1, hp / Math.max(1, maxHp)) * 100)}%` })),
+          ),
+          h(
+            'div',
+            { class: 'sheet-bar-item' },
+            `MP ${mp}/${effective.maxMp}`,
+            h('div', { class: 'bar mp' }, h('i', { style: `width:${Math.round(Math.min(1, mp / Math.max(1, effective.maxMp)) * 100)}%` })),
+          ),
+          h(
+            'div',
+            { class: 'sheet-bar-item' },
+            `XP ${hero.xp || 0}/${nextXp}`,
+            h('div', { class: 'bar xp' }, h('i', { style: `width:${Math.round(Math.min(1, (hero.xp || 0) / Math.max(1, nextXp)) * 100)}%` })),
+          ),
+          cbUnit
+            ? h(
+                'div',
+                { class: 'sheet-bar-item' },
+                `Limit ${limit}%`,
+                h('div', { class: 'bar limit' }, h('i', { style: `width:${Math.min(100, limit)}%` })),
+              )
+            : null,
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'sheet-derived' },
+      ...derivedRow.map((d) =>
+        h(
+          'div',
+          { class: 'derived-box' },
+          h('div', { class: 'd-label' }, d.label),
+          h('div', { class: 'd-val' }, String(d.val)),
+          d.b ? h('div', { class: 'd-bonus' }, `(${d.b > 0 ? '+' : ''}${d.b} gear)`) : h('div', { class: 'muted small' }, 'base'),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'sheet-attrs' },
+      ...STATS.map((k) =>
+        h(
+          'div',
+          { class: 'attr-box' },
+          h('div', { class: 'a-k' }, k),
+          h('div', { class: 'a-v' }, String(hero.stats?.[k] ?? 10)),
+          h('div', { class: 'a-m' }, fmtMod(hero.stats?.[k] ?? 10)),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'sheet-columns' },
+      h('div', {}, h('h3', { class: 'sheet-sec-title' }, 'Equipped Gear'), eqGrid),
+      h('div', {}, h('h3', { class: 'sheet-sec-title' }, `Backpack (${backpack.length})`), invList),
+    ),
+    h('div', { class: 'sheet-abilities' }, h('h3', { class: 'sheet-sec-title' }, 'Abilities & Limit Break'), abGrid),
+  );
+
+  root.replaceChildren(dialog);
+  root.onclick = handlers.onClose;
+  root.hidden = false;
+  paintPortrait(portrait, { portrait: hero.portrait, side: 'party' });
+}
+
+// ───────────────────────── FF-style Level-Up Modal ─────────────────────────
+
+export function renderLevelUpModal(root, hero, handlers) {
+  if (!hero?.pendingLevelUp) {
+    root.hidden = true;
+    root.replaceChildren();
+    return;
+  }
+  const lu = hero.pendingLevelUp;
+  const dialog = h(
+    'div',
+    { class: 'ff-modal', onclick: (ev) => ev.stopPropagation() },
+    h('h2', {}, `★ LEVEL UP — ${hero.name} reached Level ${lu.level || hero.level}!`),
+    h('div', { class: 'muted' }, 'Choose one permanent upgrade for your hero:'),
+    h(
+      'div',
+      { class: 'ff-choices' },
+      ...(lu.choices || []).map((ch) =>
+        h(
+          'button',
+          {
+            class: 'ff-choice-card',
+            type: 'button',
+            onclick: () => handlers.onChoose(hero.id, ch.id),
+          },
+          h('div', { class: 'fc-icon' }, ch.icon || '✦'),
+          h('div', { class: 'fc-title' }, ch.title),
+          h('div', { class: 'fc-sum' }, ch.summary),
+          h('div', { class: 'fc-det' }, ch.detail || ''),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'row', style: 'margin-top:14px; justify-content:flex-end;' },
+      h('button', { class: 'ghost', type: 'button', onclick: handlers.onClose }, 'Decide later'),
+    ),
+  );
+  root.replaceChildren(dialog);
+  root.onclick = handlers.onClose;
+  root.hidden = false;
+}
+
+// ───────────────────────── streaming log helper ─────────────────────────
+
+export function appendStreamingEntry(logRoot, playerText) {
+  if (playerText) {
+    logRoot.append(h('div', { class: 'entry player' }, playerText));
+  }
+  const node = h('div', { class: 'entry dm streaming' }, 'Dobby is writing…');
+  logRoot.append(node);
+  logRoot.scrollTop = logRoot.scrollHeight;
+  let started = false;
+  return {
+    append(delta) {
+      if (!started) {
+        node.textContent = '';
+        started = true;
+      }
+      node.textContent += delta;
+      logRoot.scrollTop = logRoot.scrollHeight;
+    },
+    remove() {
+      node.remove();
+    },
+  };
 }
 
 // ───────────────────────── combat HUD ─────────────────────────
@@ -257,7 +694,7 @@ export function renderUnitWindow(root, combat, unitId) {
   );
 }
 
-export function renderActions(root, combat, unit, { armedId = null, disabled = false, onAbility, onGuard, onFlee, onEnd }) {
+export function renderActions(root, combat, unit, { armedId = null, itemMenuOpen = false, disabled = false, onAbility, onToggleItems, onUseCombatItem, onGuard, onFlee, onEnd }) {
   root.replaceChildren();
   root.append(h('h4', {}, unit ? `${unit.name}'s turn` : 'Actions'));
   if (!unit || unit.side !== 'party') {
@@ -266,8 +703,10 @@ export function renderActions(root, combat, unit, { armedId = null, disabled = f
   }
   const stunned = (unit.conditions || []).some((c) => c.name === 'stunned');
   const limitReady = (unit.limit || 0) >= 100;
+  const items = (unit.items || []).filter((it) => it && (it.quantity || 0) > 0);
+  const itemCount = items.reduce((s, it) => s + (it.quantity || 1), 0);
+
   const list = h('div', { class: 'abilities' });
-  // a full gauge floats the Limit Break to the top so it can't hide below the fold
   const abilities = [...(unit.abilities || [])];
   if (limitReady) abilities.sort((a, b) => (b.kind === 'limit') - (a.kind === 'limit'));
   for (const a of abilities) {
@@ -293,11 +732,45 @@ export function renderActions(root, combat, unit, { armedId = null, disabled = f
     h(
       'div',
       { class: 'row' },
+      h(
+        'button',
+        {
+          class: itemMenuOpen ? 'primary' : '',
+          disabled: disabled || stunned || unit.acted || itemCount === 0,
+          onclick: onToggleItems,
+        },
+        `🎒 Item (${itemCount})`,
+      ),
       h('button', { disabled: disabled || stunned || unit.acted, onclick: onGuard }, '🛡 Guard'),
       h('button', { disabled: disabled || stunned, onclick: onFlee }, '🏃 Flee'),
       h('button', { class: 'primary', disabled, onclick: onEnd }, 'End turn'),
     ),
   );
+
+  if (itemMenuOpen && items.length) {
+    const sub = h('div', { class: 'item-submenu' });
+    for (const it of items) {
+      sub.append(
+        h(
+          'div',
+          { class: 'item-submenu-row' },
+          h('span', {}, `${it.name} ×${it.quantity || 1} — ${effectLabel(it.effect)}`),
+          h(
+            'button',
+            {
+              class: 'primary',
+              type: 'button',
+              disabled: disabled || stunned || unit.acted,
+              onclick: () => onUseCombatItem && onUseCombatItem(it),
+            },
+            'Use',
+          ),
+        ),
+      );
+    }
+    root.append(sub);
+  }
+
   root.append(
     h(
       'div',
@@ -306,7 +779,7 @@ export function renderActions(root, combat, unit, { armedId = null, disabled = f
         ? '💫 Stunned — this turn is lost. End your turn.'
         : unit.acted
           ? 'Action spent — you can still move, or end your turn.'
-          : 'Blue squares: move. Pick an action, then click a target.',
+          : 'Blue squares: move. Pick an action or Item, then click a target.',
     ),
   );
 }

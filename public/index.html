@@ -12,6 +12,7 @@
   <div id="campaign-title"></div>
   <nav id="topnav">
     <button id="btn-campaigns" class="ghost" title="Back to saved campaigns">Campaigns</button>
+    <button id="btn-sheet" class="ghost play-only" title="Open Character Sheet &amp; Equipment">⚔ Sheet / Gear</button>
     <button id="btn-rest" class="ghost" title="Make camp: heal the party">Rest</button>
     <button id="btn-undo" class="ghost" title="Undo the last story or table change">Undo</button>
     <button id="btn-export" class="ghost" title="Download this campaign as a file">Export</button>
@@ -76,15 +77,28 @@
           <div id="action-window" class="ff"></div>
           <div id="combat-log" class="ff"></div>
         </div>
+        <button id="btn-mobile-log" class="ghost mobile-log-toggle" type="button">📜 Battle log</button>
       </div>
     </div>
-    <aside id="sidebar"><div id="party"></div></aside>
+    <aside id="sidebar">
+      <div id="sidebar-tabs" role="tablist">
+        <button class="stab active" data-tab="party" type="button">Party</button>
+        <button class="stab" data-tab="quests" type="button">Quests <span id="tab-quests-count" class="stab-count">0</span></button>
+        <button class="stab" data-tab="npcs" type="button">NPCs <span id="tab-npcs-count" class="stab-count">0</span></button>
+      </div>
+      <div id="party" class="stab-pane active"></div>
+      <div id="journal-quests" class="stab-pane" hidden></div>
+      <div id="journal-npcs" class="stab-pane" hidden></div>
+    </aside>
     <form id="chat-bar">
       <textarea id="chat-input" rows="2" placeholder="Talk to Dobby, or say what you do. Start with ! to change the game. Enter sends, Shift+Enter adds a line."></textarea>
       <button id="btn-send" class="primary">Send</button>
     </form>
   </section>
 </main>
+
+<div id="sheet-modal" class="modal-backdrop" hidden></div>
+<div id="levelup-modal" class="modal-backdrop" hidden></div>
 
 <div id="busy" hidden>
   <div class="busy-box">

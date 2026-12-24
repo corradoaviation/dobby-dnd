@@ -13,6 +13,10 @@ import {
   renderLog,
   renderChoices,
   renderParty,
+  renderJournal,
+  renderCharacterSheet,
+  renderLevelUpModal,
+  appendStreamingEntry,
   renderTurnOrder,
   renderUnitWindow,
   renderActions,
@@ -33,6 +37,10 @@ const state = {
   pending: false, // a combat action request is in flight
   animating: false, // engine events are playing
   armed: null, // ability selected, waiting for a target
+  itemMenuOpen: false, // combat Item submenu toggle
+  sheetHeroId: null, // Character Sheet modal open for this hero
+  levelUpHeroId: null, // FF Level-Up modal open for this hero
+  sidebarTab: 'party',
   board: null,
   pollTimer: null,
 };
@@ -249,9 +257,91 @@ function renderPlay() {
     renderCombatLog($('combat-log'), c);
   } else {
     state.board.stop();
-    renderParty($('party'), c, {});
+    renderParty($('party'), c, { onInspect: openSheet, onLevelUp: openLevelUp });
   }
+  renderJournal($('journal-quests'), $('journal-npcs'), c);
+  renderModals();
   $('btn-rest').disabled = !!(c.combat && !c.combat.over) || state.busy;
+}
+
+function openSheet(heroId) {
+  const c = state.campaign;
+  if (!c?.party?.length) return;
+  state.sheetHeroId = heroId || c.party[0].id;
+  sfx.select();
+  renderModals();
+}
+
+function openLevelUp(heroId) {
+  const c = state.campaign;
+  const h = (c?.party || []).find((p) => p.id === heroId && p.pendingLevelUp);
+  if (!h) return;
+  state.sheetHeroId = null;
+  state.levelUpHeroId = h.id;
+  sfx.levelup();
+  renderModals();
+}
+
+function checkPendingLevelUp() {
+  const c = state.campaign;
+  if (!c || state.levelUpHeroId) return;
+  const next = (c.party || []).find((p) => p.pendingLevelUp);
+  if (next) {
+    state.levelUpHeroId = next.id;
+    sfx.levelup();
+    renderModals();
+  }
+}
+
+function renderModals() {
+  const c = state.campaign;
+  renderCharacterSheet($('sheet-modal'), c, state.sheetHeroId, {
+    onClose: () => { state.sheetHeroId = null; renderModals(); },
+    onSelectHero: (id) => { state.sheetHeroId = id; renderModals(); },
+    onOpenLevelUp: (id) => openLevelUp(id),
+    onEquip: async (heroId, itemId, slot) => {
+      try {
+        const res = await api.equip(c.id, heroId, { itemId, slot });
+        state.campaign = res.campaign;
+        sfx.select();
+        toast('Equipped!', 'good');
+        renderPlay();
+      } catch (e) { toast(e.message, 'bad'); }
+    },
+    onUnequip: async (heroId, slot) => {
+      try {
+        const res = await api.equip(c.id, heroId, { slot, unequip: true });
+        state.campaign = res.campaign;
+        sfx.select();
+        toast('Unequipped.', '');
+        renderPlay();
+      } catch (e) { toast(e.message, 'bad'); }
+    },
+    onUseItem: async (heroId, itemId) => {
+      try {
+        const res = await api.useItem(c.id, heroId, itemId);
+        state.campaign = res.campaign;
+        sfx.select();
+        toast(res.message || 'Item used.', 'good');
+        renderPlay();
+      } catch (e) { toast(e.message, 'bad'); }
+    },
+  });
+  const luHero = (c?.party || []).find((p) => p.id === state.levelUpHeroId && p.pendingLevelUp) || null;
+  renderLevelUpModal($('levelup-modal'), luHero, {
+    onClose: () => { state.levelUpHeroId = null; renderModals(); },
+    onChoose: async (heroId, choiceId) => {
+      try {
+        const res = await api.levelUp(c.id, heroId, choiceId);
+        state.campaign = res.campaign;
+        state.levelUpHeroId = null;
+        sfx.levelup();
+        toast(`${res.hero.name} unlocked ${res.chosen.title}!`, 'gold');
+        renderPlay();
+        checkPendingLevelUp();
+      } catch (e) { toast(e.message, 'bad'); }
+    },
+  });
 }
 
 function renderCombatHud() {
@@ -264,13 +354,20 @@ function renderCombatHud() {
   const me = myTurn();
   renderActions($('action-window'), cb, active && active.side === 'party' ? active : null, {
     armedId: state.armed?.id ?? null,
+    itemMenuOpen: state.itemMenuOpen,
     disabled: !me,
-    onAbility: (a) => armAbility(a),
-    onGuard: () => me && doAction({ type: 'guard', unitId: me.id }),
-    onFlee: () => me && doAction({ type: 'flee', unitId: me.id }),
-    onEnd: () => me && doAction({ type: 'endTurn', unitId: me.id }),
+    onAbility: (a) => { state.itemMenuOpen = false; armAbility(a); },
+    onToggleItems: () => { state.itemMenuOpen = !state.itemMenuOpen; state.armed = null; renderCombatHud(); },
+    onUseCombatItem: (it) => {
+      if (!me) return;
+      state.itemMenuOpen = false;
+      doAction({ type: 'item', unitId: me.id, itemId: it.id, targetId: me.id });
+    },
+    onGuard: () => { state.itemMenuOpen = false; if (me) doAction({ type: 'guard', unitId: me.id }); },
+    onFlee: () => { state.itemMenuOpen = false; if (me) doAction({ type: 'flee', unitId: me.id }); },
+    onEnd: () => { state.itemMenuOpen = false; if (me) doAction({ type: 'endTurn', unitId: me.id }); },
   });
-  renderParty($('party'), state.campaign, { activeUnitId: activeId, combat: cb });
+  renderParty($('party'), state.campaign, { activeUnitId: activeId, combat: cb, onInspect: openSheet, onLevelUp: openLevelUp });
   updateHighlights();
 }
 
@@ -473,8 +570,9 @@ async function resolveCombat() {
   else toast('You slip away.', '');
   for (const up of a.levelUps || []) {
     sfx.levelup();
-    toast(`${up.name} is now level ${up.level}! (+${up.hpGain} max HP)`, 'gold');
+    toast(`${up.name} is now level ${up.level}! (+${up.hpGain} max HP — pick an upgrade!)`, 'gold');
   }
+  checkPendingLevelUp();
 }
 
 async function sendChat(text) {
@@ -483,23 +581,31 @@ async function sendChat(text) {
   if (!t || !c || c.phase !== 'play' || state.busy) return;
   $('chat-input').value = '';
   state.busy = true;
-  setBusy(true, c.combat && !c.combat.over ? 'Dobby answers…' : 'Dobby is thinking…');
+  $('btn-send').disabled = true;
+  renderChoices($('choices'), c, { say: (tx) => sendChat(tx), rollCheck }, { disabled: true });
+  const streamEntry = appendStreamingEntry($('log'), t);
   let res = null;
   let err = null;
   try {
-    res = await api.chat(c.id, t);
-  } catch (e) {
-    err = e;
+    res = await api.chatStream(c.id, t, (delta) => streamEntry.append(delta));
+  } catch (streamErr) {
+    streamEntry.remove();
+    try {
+      res = await api.chat(c.id, t);
+    } catch (e) {
+      err = e;
+    }
   }
   state.busy = false;
-  setBusy(false);
+  $('btn-send').disabled = false;
   if (err) {
     toast(err.message, 'bad');
+    renderPlay();
     return;
   }
-  if (res.via === 'local-fallback') toast('Dobby is answering through the local understudy — OpenClaw was unreachable.', '');
   if (res.rejected?.length) toast(`Some requested changes were refused: ${res.rejected[0]}`, 'bad');
   await apply(res.campaign, res.events, { combatBefore: res.combatBefore });
+  checkPendingLevelUp();
 }
 
 async function rollCheck() {
@@ -606,6 +712,30 @@ function toggleMute() {
 
 function wire() {
   $('btn-campaigns').addEventListener('click', showCampaigns);
+  $('btn-sheet').addEventListener('click', () => openSheet(state.campaign?.party?.[0]?.id));
+  $('btn-mobile-log').addEventListener('click', () => {
+    const cl = $('combat-log');
+    if (cl) cl.classList.toggle('mobile-open');
+  });
+  document.querySelectorAll('#sidebar-tabs .stab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      state.sidebarTab = tab;
+      document.querySelectorAll('#sidebar-tabs .stab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+      $('party').hidden = tab !== 'party';
+      $('journal-quests').hidden = tab !== 'quests';
+      $('journal-npcs').hidden = tab !== 'npcs';
+    });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (state.sheetHeroId || state.levelUpHeroId) {
+        state.sheetHeroId = null;
+        state.levelUpHeroId = null;
+        renderModals();
+      }
+    }
+  });
   $('btn-rest').addEventListener('click', rest);
   $('btn-undo').addEventListener('click', undoLast);
   $('btn-export').addEventListener('click', () => state.campaign && exportSave(state.campaign.id));
@@ -643,7 +773,7 @@ async function boot() {
     const badge = $('dm-badge');
     if (badge) {
       badge.hidden = false;
-      badge.textContent = health.openclaw?.enabled ? `DM: OpenClaw ${health.openclaw.agent}` : 'DM: local';
+      badge.textContent = health.dm?.mode === 'fast' ? `DM: Fast (${health.dm.model})` : (health.openclaw?.enabled ? `DM: OpenClaw ${health.openclaw.agent}` : 'DM: local');
     }
     if (health.passcodeRequired && !getPasscode()) {
       const pc = prompt('This table has a passcode. Enter it:');
