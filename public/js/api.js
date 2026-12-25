@@ -81,6 +81,10 @@ const cid = (id) => encodeURIComponent(id);
 
 export const api = {
   health: () => req('GET', '/api/health'),
+  getDmSettings: () => req('GET', '/api/settings/dm'),
+  saveDmSettings: (payload) => req('POST', '/api/settings/dm', payload),
+  testDmSettings: (payload) => req('POST', '/api/settings/dm/test', payload || {}),
+  detectLocalDm: () => req('GET', '/api/settings/dm/detect-local'),
   list: () => req('GET', '/api/campaigns'),
   create: (name) => req('POST', '/api/campaigns', { name }),
   get: (id, since) => req('GET', `/api/campaigns/${cid(id)}${since != null ? `?since=${since}` : ''}`),

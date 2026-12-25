@@ -1,124 +1,80 @@
-# Dobby's D&D
+# 🧦 Dobby's D&D
 
-A browser-based D&D-style game where Dobby is the Dungeon Master. Tactical grid
-combat with Final Fantasy presentation: turn timeline, limit gauge and Limit
-Break, damage numbers, blue menus, and an animation for every strike, dodge,
-block and spell.
+A browser-based tabletop RPG powered by an AI Dungeon Master (**Dobby**) with grid tactical combat, Final Fantasy-inspired presentation, character sheets & equipment slots, painted scene art, and a seamless looping soundtrack — zero npm dependencies required.
 
-## How it plays
+## Highlights
 
-1. **New campaign** — name it.
-2. **Summon heroes** — describe who you want to be in your own words. Dobby writes
-   the sheet (race, class, stats, abilities, portrait). Keep it or roll again.
-   Up to 4 heroes; a solo hero gets a Lone Wolf edge.
-3. **Begin** — optionally say what kind of story you want. Dobby writes the
-   opening scene and generates everything from there: no two campaigns match.
-4. **Play** — type anything in the chat box: "I kick the door in", "I talk to
-   the ferryman", "what do I see?" You are talking to the OpenClaw agent
-   `dobby-dm`. Start a line with `!` to change the game on the fly: rename a
-   hero, grant an item, retcon a scene, or start a fight. Undo reverts the last
-   table change.
-5. **Battle** — D&D mechanics (initiative, AC, saving throws, real dice) on a
-   grid. Click a blue square to move, pick an ability then a target (or just
-   click an enemy to use your basic attack), Guard, Flee, End turn.
-   The limit gauge fills as you deal and take damage; at 100% the Limit Break
-   lights up at the top of your ability list.
-6. **Save** — everything lives on the server. Close the tab, come back later,
-   resume from any browser. Export/Import moves a campaign as a file.
+- **Freeform Hero Creation:** Describe any hero in plain English (up to 4 heroes, or play solo with a **Lone Wolf** bonus) and Dobby generates a balanced sheet with stats, abilities, and a procedural portrait.
+- **Tactical Grid Combat + FF Flair:** Server-authoritative D&D rules engine (`public/js/rules.js`) with turn timeline, Limit Break gauge, blue command windows, floating damage numbers, animated effects, and a combat **Item** menu.
+- **Character Sheet & Individual Equipment:** Inspect derived stats, attributes, and abilities, and equip/unequip individual gear across 5 slots (**weapon**, **offhand**, **head**, **body**, **accessory**) with live stat updates and FF-style level-up upgrade picks.
+- **Journal & Live Table Edits:** Track active Quests and NPCs in the sidebar, prefix any message with `!` for instant director edits (grant loot, heal, spawn a fight), and **Undo** any turn.
+- **Multi-Provider DM Brain:** Plug in a free API key (**OpenRouter**, **Groq**, **Google Gemini**), bring your own key (**xAI Grok**, **OpenAI**, **Anthropic Claude**, or any OpenAI-compatible endpoint), or auto-detect a free local model (**Ollama**, **LM Studio**, **vLLM**) right inside the browser UI — with live token streaming.
+- **Art & Looping Soundtrack:** 10 painted scene backdrops, 10 textured battle-map tilesets, 15 monster portraits, WebAudio sound effects, and 5 seamless crossfading RPG music tracks (`tavern`, `exploration`, `battle`, `boss`, `victory`).
 
-## Run it
+## Quick Start (3 Steps)
+
+Requires **Node.js 20+** (no `npm install` needed — zero runtime dependencies).
 
 ```bash
-cd projects/dobby-dnd
-./start.sh            # http://127.0.0.1:8788
+# 1. Clone the repository
+git clone https://github.com/corradoaviation/dobby-dnd.git
+cd dobby-dnd
+
+# 2. Start the game server
+npm start
+
+# 3. Open in your browser
+# http://localhost:8788
 ```
 
-`start.sh` loads `.env` if present. See `.env.example` for every setting.
+Once open, click **⚙ DM** in the top bar to pick your Dungeon Master brain:
+- **Free Cloud Tier (30 seconds, no credit card):** Pick **OpenRouter** (`:free` models), **Groq**, or **Google Gemini** and click **Get a free key →** right inside the modal.
+- **Free & Offline Local Model:** Run **Ollama**, **LM Studio**, or **vLLM** on your machine and click **🔍 Detect Local Models**.
+- **Bring Your Own Key (BYOK):** Supports **xAI (Grok)**, **OpenAI**, **Anthropic (Claude)**, or any **Custom OpenAI-Compatible** URL.
 
-Story chat goes to the isolated OpenClaw agent `dobby-dm`. Character sheets and
-fallback narration still use the local vLLM model at `http://localhost:8000/v1`
-(`qwen3.8-27b-vision`, thinking disabled). If OpenClaw is down, the local model
-takes the table.
+Click **⚡ Test Connection** and **Save Settings** — your API key is stored locally in `data/dm-settings.json` (gitignored) and takes effect immediately without restarting the server.
 
-## Sharing it
+## Supported DM Providers
 
-The live setup listens on every interface and only accepts loopback, LAN
-(`192.168.0.0/24`) and tailnet (`100.64.0.0/10`) clients:
+| Provider | Tier | Default Model |
+|----------|------|---------------|
+| Local vLLM | Local / Free | `qwen3.8-27b-vision` |
+| Ollama | Local / Free | `llama3.1:8b` |
+| LM Studio | Local / Free | `local-model` |
+| OpenRouter | Free Tier | `meta-llama/llama-3.3-70b-instruct:free` |
+| Groq | Free Tier | `llama-3.3-70b-versatile` |
+| Google Gemini | Free Tier | `gemini-2.5-flash` |
+| xAI (Grok) | BYOK | `grok-3-mini` |
+| OpenAI | BYOK | `gpt-4.1-mini` |
+| Anthropic (Claude) | BYOK | `claude-3-5-haiku-latest` |
+| Custom OpenAI-Compatible | BYOK | User-defined |
 
-- This machine: `http://127.0.0.1:8788`
-- LAN: `http://192.168.0.105:8788`
-- Tailnet: `http://100.102.45.47:8788`
+## Configuration (Optional)
 
-It runs as the `dobby-dnd.service` systemd user unit, so it survives reboots:
-`systemctl --user status dobby-dnd`.
+Copy `.env.example` to `.env` if you want to customize server port, LAN access (`ALLOW_CIDRS`), optional table passcode (`DM_PASSCODE`), or default environment-level model settings. Runtime settings saved via **⚙ DM** override environment defaults and live in `data/dm-settings.json`.
 
-| Mode | HOST | Notes |
-|------|------|-------|
-| This machine only | `127.0.0.1` | default |
-| Tailnet (current) | `127.0.0.1,<tailnet-ip>` | tailnet members only; no passcode needed |
-| LAN | `0.0.0.0` | anyone on the Wi-Fi can reach it — set `DM_PASSCODE` |
-| Public internet | `0.0.0.0` behind a reverse proxy with TLS | passcode + low `DM_RATE_MAX`; the DM endpoint costs GPU |
-
-The traffic is plain HTTP (encrypted by WireGuard on the tailnet). For a real
-HTTPS certificate, enable HTTPS for the tailnet in the Tailscale admin console
-and run `sudo tailscale serve --bg --https=8788 http://127.0.0.1:8788`.
-
-## Layout
+## Project Layout
 
 ```
-server.js            static files + authoritative JSON API (the server owns the rules)
-lib/dm.js            DM prompts, JSON parsing, encounter balancing
-lib/llm.js           model access (local / openai / anthropic) with repair + retry
-lib/store.js         campaign saves (data/campaigns/<id>.json)
-lib/rules-bridge.js  server-side import of the shared rules module
-public/js/rules.js   the rules engine — shared by server and browser
-public/js/render.js  battle board (canvas): tiles, tokens, highlights, fx
-public/js/anim.js    one handler per engine event — every event is a visible beat
-public/js/ui.js      DOM panels
-public/js/main.js    state + flow
-public/js/portrait.js procedural hero portraits and monster sprites
-public/js/audio.js   WebAudio sound effects (no assets)
+server.js             HTTP server, static files, authoritative JSON + SSE API
+lib/settings.js       Multi-provider catalog, runtime config store, local model detection
+lib/llm.js            OpenAI-compatible & native Anthropic chat + SSE streaming client
+lib/dm.js             DM prompts, live streaming turns, strict rules enforcement
+lib/effects.js        Structured state mutations (loot, quests, NPCs, XP, encounters)
+lib/store.js          Campaign JSON persistence (data/campaigns/)
+public/index.html     Single-page UI
+public/css/style.css  Dark RPG + FF blue window styling
+public/js/rules.js    Shared deterministic D&D combat & equipment engine
+public/js/ui.js       DOM panels, Character Sheet, Level-Up, and DM Settings modals
+public/js/render.js   Canvas tactical battle board & textured tilesets
+public/js/anim.js     Turn & combat animation beats
+public/js/audio.js    WebAudio SFX + crossfading looping soundtrack
+public/js/main.js     Client state & event flow
 ```
-
-## API
-
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET | `/api/health` | status + DM provider |
-| GET/POST | `/api/campaigns` | list / create |
-| POST | `/api/import` | import an exported save |
-| GET/DELETE | `/api/campaigns/:id` | load (`?since=version` → 204) / delete |
-| GET | `/api/campaigns/:id/export` | download save |
-| POST | `/api/campaigns/:id/character` | generate a hero preview (not saved) |
-| POST/DELETE | `/api/campaigns/:id/party[/:chId]` | add / remove a hero |
-| POST | `/api/campaigns/:id/start` | write the opening scene |
-| POST | `/api/campaigns/:id/chat` | say something to Dobby |
-| POST | `/api/campaigns/:id/check` | roll the pending skill check |
-| POST | `/api/campaigns/:id/action` | combat action (move/ability/guard/flee/endTurn) |
-| POST | `/api/campaigns/:id/combat/end` | resolve a finished battle |
-| POST | `/api/campaigns/:id/rest` | make camp |
-
-DM endpoints are rate limited per IP. Pass the passcode as `x-passcode` or
-`?passcode=` when `DM_PASSCODE` is set.
 
 ## Tests
 
 ```bash
-node scripts/smoke.mjs          # end-to-end API run against the real DM model
-node scripts/balance.mjs        # Monte-Carlo encounter balance, no model calls
-python scripts/browser-check.py # real browser: create → play → battle → resume (needs playwright)
-python scripts/anim-gallery.py  # plays every battle animation and screenshots it
+node scripts/balance.mjs        # Monte-Carlo encounter balance (no LLM calls)
+node scripts/smoke.mjs          # End-to-end API smoke test against the active DM
 ```
-
-## Durable service
-
-`deploy/dobby-dnd.service` is the systemd user unit (installed and enabled).
-To reinstall after editing it:
-
-```bash
-cp deploy/dobby-dnd.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user restart dobby-dnd
-```
-
-Logs: `logs/server.log`. Saves: `data/campaigns/`.

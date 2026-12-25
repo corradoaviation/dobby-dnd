@@ -17,6 +17,7 @@ import {
   renderJournal,
   renderCharacterSheet,
   renderLevelUpModal,
+  renderDmSettingsModal,
   appendStreamingEntry,
   renderTurnOrder,
   renderUnitWindow,
@@ -42,6 +43,21 @@ const state = {
   victoryMusicUntil: 0,
   sheetHeroId: null, // Character Sheet modal open for this hero
   levelUpHeroId: null, // FF Level-Up modal open for this hero
+  dmModal: {
+    open: false,
+    providers: [],
+    active: null,
+    selectedProvider: 'spark',
+    baseUrl: '',
+    model: '',
+    apiKey: '',
+    clearKey: false,
+    detecting: false,
+    detected: null,
+    testing: false,
+    testResult: null,
+    saving: false,
+  },
   sidebarTab: 'party',
   board: null,
   pollTimer: null,
@@ -753,9 +769,152 @@ function toggleMute() {
   updateMusicBtn();
 }
 
+// ───────────────────────── DM Brain Settings ─────────────────────────
+
+function updateDmBadge(active, health = null) {
+  const badge = $('dm-badge');
+  if (!badge) return;
+  badge.hidden = false;
+  if (active) {
+    badge.textContent = `DM: ${active.name || active.provider} (${active.model})`;
+    return;
+  }
+  if (health) {
+    badge.textContent = health.dm?.mode === 'fast'
+      ? `DM: ${health.dm.name || health.dm.provider} (${health.dm.model})`
+      : (health.openclaw?.enabled ? `DM: OpenClaw ${health.openclaw.agent}` : 'DM: local');
+  }
+}
+
+function renderDmModal() {
+  renderDmSettingsModal($('dm-settings-modal'), state.dmModal, {
+    onClose: () => {
+      state.dmModal.open = false;
+      renderDmModal();
+    },
+    onSelectProvider: (id) => {
+      const spec = state.dmModal.providers.find((p) => p.id === id);
+      if (!spec) return;
+      state.dmModal.selectedProvider = id;
+      state.dmModal.baseUrl = spec.savedBaseUrl || spec.defaultBaseUrl || '';
+      state.dmModal.model = spec.savedModel || spec.defaultModel || '';
+      state.dmModal.apiKey = '';
+      state.dmModal.clearKey = false;
+      state.dmModal.testResult = null;
+      renderDmModal();
+    },
+    onFieldChange: (field, val) => {
+      state.dmModal[field] = val;
+      if (field === 'apiKey' && val) state.dmModal.clearKey = false;
+      if (field === 'model') {
+        const sel = $('dm-local-model-select');
+        if (sel && sel.value !== val) sel.value = '';
+      }
+    },
+    onClearKey: () => {
+      state.dmModal.apiKey = '';
+      state.dmModal.clearKey = true;
+      renderDmModal();
+    },
+    onDetectLocal: async () => {
+      state.dmModal.detecting = true;
+      renderDmModal();
+      try {
+        const res = await api.detectLocalDm();
+        state.dmModal.detected = res.detected || [];
+      } catch (err) {
+        toast(`Local scan failed: ${err.message}`, 'bad');
+        state.dmModal.detected = [];
+      } finally {
+        state.dmModal.detecting = false;
+        renderDmModal();
+      }
+    },
+    onUseDetected: (d) => {
+      state.dmModal.selectedProvider = d.provider;
+      state.dmModal.baseUrl = d.baseUrl;
+      if (d.models && d.models.length) state.dmModal.model = d.models[0];
+      state.dmModal.apiKey = '';
+      state.dmModal.clearKey = false;
+      state.dmModal.testResult = null;
+      renderDmModal();
+    },
+    onTest: async () => {
+      state.dmModal.testing = true;
+      state.dmModal.testResult = null;
+      renderDmModal();
+      try {
+        const res = await api.testDmSettings({
+          provider: state.dmModal.selectedProvider,
+          baseUrl: state.dmModal.baseUrl,
+          model: state.dmModal.model,
+          apiKey: state.dmModal.apiKey,
+          clearKey: state.dmModal.clearKey,
+        });
+        state.dmModal.testResult = res;
+      } catch (err) {
+        state.dmModal.testResult = { ok: false, latencyMs: 0, error: err.message };
+      } finally {
+        state.dmModal.testing = false;
+        renderDmModal();
+      }
+    },
+    onSave: async () => {
+      state.dmModal.saving = true;
+      renderDmModal();
+      try {
+        const res = await api.saveDmSettings({
+          provider: state.dmModal.selectedProvider,
+          baseUrl: state.dmModal.baseUrl,
+          model: state.dmModal.model,
+          apiKey: state.dmModal.apiKey,
+          clearKey: state.dmModal.clearKey,
+        });
+        state.dmModal.providers = res.providers || [];
+        state.dmModal.active = res.active || null;
+        state.dmModal.apiKey = '';
+        state.dmModal.clearKey = false;
+        state.dmModal.open = false;
+        updateDmBadge(res.active);
+        toast(`DM switched to ${res.active?.name || res.active?.provider} (${res.active?.model})`, 'good');
+      } catch (err) {
+        toast(`Could not save DM settings: ${err.message}`, 'bad');
+      } finally {
+        state.dmModal.saving = false;
+        renderDmModal();
+      }
+    },
+  });
+}
+
+async function openDmSettings() {
+  try {
+    const data = await api.getDmSettings();
+    const activeId = data.active?.provider || 'spark';
+    const spec = (data.providers || []).find((p) => p.id === activeId) || data.providers?.[0];
+    state.dmModal = {
+      ...state.dmModal,
+      open: true,
+      providers: data.providers || [],
+      active: data.active || null,
+      selectedProvider: activeId,
+      baseUrl: data.active?.baseUrl || spec?.savedBaseUrl || spec?.defaultBaseUrl || '',
+      model: data.active?.model || spec?.savedModel || spec?.defaultModel || '',
+      apiKey: '',
+      clearKey: false,
+      testResult: null,
+    };
+    renderDmModal();
+  } catch (err) {
+    toast(`Could not load DM settings: ${err.message}`, 'bad');
+  }
+}
+
 function wire() {
   $('btn-campaigns').addEventListener('click', showCampaigns);
   $('btn-sheet').addEventListener('click', () => openSheet(state.campaign?.party?.[0]?.id));
+  $('btn-dm-settings').addEventListener('click', openDmSettings);
+  $('dm-badge').addEventListener('click', openDmSettings);
   $('btn-mobile-log').addEventListener('click', () => {
     const cl = $('combat-log');
     if (cl) cl.classList.toggle('mobile-open');
@@ -772,7 +931,10 @@ function wire() {
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (state.sheetHeroId || state.levelUpHeroId) {
+      if (state.dmModal.open) {
+        state.dmModal.open = false;
+        renderDmModal();
+      } else if (state.sheetHeroId || state.levelUpHeroId) {
         state.sheetHeroId = null;
         state.levelUpHeroId = null;
         renderModals();
@@ -820,11 +982,7 @@ async function boot() {
   wire();
   try {
     const health = await api.health();
-    const badge = $('dm-badge');
-    if (badge) {
-      badge.hidden = false;
-      badge.textContent = health.dm?.mode === 'fast' ? `DM: Fast (${health.dm.model})` : (health.openclaw?.enabled ? `DM: OpenClaw ${health.openclaw.agent}` : 'DM: local');
-    }
+    updateDmBadge(null, health);
     if (health.passcodeRequired && !getPasscode()) {
       const pc = prompt('This table has a passcode. Enter it:');
       if (pc) setPasscode(pc);

@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 import * as store from './lib/store.js';
 import * as dm from './lib/dm.js';
-import { dmProviderInfo } from './lib/llm.js';
+import { dmProviderInfo, testDmConnection } from './lib/llm.js';
+import { getPublicDmSettings, saveDmSettings, detectLocalModels } from './lib/settings.js';
 import { openclawInfo, ping as pingOpenclaw } from './lib/openclaw.js';
 import * as snapshots from './lib/snapshots.js';
 import { grantPartyXp } from './lib/effects.js';
@@ -407,11 +408,25 @@ const routes = {
       body: {
         ok: true,
         rules: RULES_VERSION,
-        dm: { provider: info.provider, model: info.model, thinking: info.thinking, mode: dm.dmMode() },
+        dm: { provider: info.provider, name: info.name, model: info.model, thinking: info.thinking, mode: dm.dmMode(), source: info.source },
         openclaw: { ...oc, gatewayOk: !!gateway.ok },
         passcodeRequired: !!PASSCODE,
       },
     };
+  },
+
+  'GET /api/settings/dm': async () => ({ status: 200, body: getPublicDmSettings() }),
+
+  'POST /api/settings/dm': async ({ body }) => ({ status: 200, body: saveDmSettings(body) }),
+
+  'POST /api/settings/dm/test': async ({ body }) => {
+    const result = await testDmConnection(body || {});
+    return { status: 200, body: result };
+  },
+
+  'GET /api/settings/dm/detect-local': async () => {
+    const result = await detectLocalModels();
+    return { status: 200, body: result };
   },
 
   'GET /api/campaigns': async () => ({ status: 200, body: { campaigns: await store.list() } }),

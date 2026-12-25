@@ -896,3 +896,306 @@ export function setMode(mode) {
 export function setInCombat(on) {
   document.body.classList.toggle('in-combat', !!on);
 }
+
+// ───────────────────────── DM Brain / Provider Settings modal ─────────────────────────
+
+function badgeClass(badge) {
+  const b = String(badge || '').toLowerCase();
+  if (b.includes('free tier')) return 'free-tier';
+  if (b.includes('local')) return 'local';
+  return 'byok';
+}
+
+export function renderDmSettingsModal(root, modalState, handlers) {
+  if (!root) return;
+  if (!modalState || !modalState.open) {
+    root.hidden = true;
+    root.replaceChildren();
+    return;
+  }
+
+  root.hidden = false;
+  const {
+    providers = [],
+    active = null,
+    selectedProvider = 'spark',
+    baseUrl = '',
+    model = '',
+    apiKey = '',
+    clearKey = false,
+    detecting = false,
+    detected = null,
+    testing = false,
+    testResult = null,
+    saving = false,
+  } = modalState;
+
+  const spec = providers.find((p) => p.id === selectedProvider) || providers[0];
+  const localMatch = Array.isArray(detected) ? detected.find((d) => d.provider === selectedProvider) : null;
+  const localModels = localMatch?.models || [];
+
+  const provGrid = h(
+    'div',
+    { class: 'dm-provider-grid' },
+    ...providers.map((p) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: `dm-prov-card${p.id === selectedProvider ? ' selected' : ''}`,
+          onclick: () => handlers.onSelectProvider(p.id),
+        },
+        h('div', { class: 'dm-prov-name' }, p.name),
+        h('span', { class: `dm-badge-pill ${badgeClass(p.badge)}` }, p.badge),
+      ),
+    ),
+  );
+
+  const infoRow = spec
+    ? h(
+        'div',
+        { class: 'dm-prov-info' },
+        h('span', {}, spec.description || ''),
+        spec.signupUrl
+          ? h(
+              'a',
+              {
+                class: 'dm-signup-link',
+                href: spec.signupUrl,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+              },
+              spec.signupLabel || 'Get a key →',
+            )
+          : null,
+      )
+    : null;
+
+  const modelInput = h('input', {
+    id: 'dm-model-input',
+    type: 'text',
+    value: model,
+    placeholder: spec?.defaultModel || 'model-name',
+    oninput: (e) => handlers.onFieldChange('model', e.target.value),
+  });
+
+  const localModelSelect =
+    spec?.local && localModels.length > 0
+      ? h(
+          'select',
+          {
+            id: 'dm-local-model-select',
+            onchange: (e) => {
+              if (e.target.value) handlers.onFieldChange('model', e.target.value);
+            },
+          },
+          h('option', { value: '' }, `Pick detected local model (${localModels.length} found)…`),
+          ...localModels.map((m) =>
+            h('option', { value: m, selected: m === model ? 'selected' : null }, m),
+          ),
+        )
+      : null;
+
+  const baseUrlInput = h('input', {
+    id: 'dm-baseurl-input',
+    type: 'text',
+    value: baseUrl,
+    readonly: spec && !spec.editableBaseUrl ? 'readonly' : null,
+    placeholder: spec?.defaultBaseUrl || 'https://api.example.com/v1',
+    oninput: (e) => handlers.onFieldChange('baseUrl', e.target.value),
+  });
+
+  const hasSavedKey = !!(spec?.hasApiKey && !clearKey);
+  const keyHintText = clearKey
+    ? 'Will clear saved key on Save'
+    : hasSavedKey
+      ? `Saved (${spec.maskedKey})`
+      : spec?.needsKey
+        ? 'Required'
+        : 'Optional for local servers';
+
+  const keyInput = h('input', {
+    id: 'dm-apikey-input',
+    type: 'password',
+    autocomplete: 'off',
+    value: apiKey,
+    placeholder: hasSavedKey
+      ? `Saved (${spec.maskedKey}) — leave blank to keep`
+      : spec?.needsKey
+        ? 'Paste your API key…'
+        : 'Optional API key',
+    oninput: (e) => handlers.onFieldChange('apiKey', e.target.value),
+  });
+
+  const localSection = h(
+    'div',
+    { class: 'dm-local-box' },
+    h(
+      'div',
+      { class: 'dm-local-head' },
+      h('span', { style: 'font-size:12px;color:#d8e5ff' }, 'Running vLLM, Ollama, or LM Studio on this machine?'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'ghost',
+          disabled: detecting ? 'disabled' : null,
+          onclick: handlers.onDetectLocal,
+        },
+        detecting ? '🔍 Scanning…' : '🔍 Detect Local Models',
+      ),
+    ),
+    Array.isArray(detected)
+      ? h(
+          'div',
+          { class: 'dm-local-list' },
+          ...(detected.length
+            ? detected.map((d) =>
+                h(
+                  'div',
+                  { class: 'dm-local-row' },
+                  h(
+                    'div',
+                    {},
+                    h('strong', {}, d.name),
+                    h(
+                      'span',
+                      { style: 'color:#c9d8ff;margin-left:6px' },
+                      d.models.length ? `${d.models.length} model(s): ${d.models.slice(0, 3).join(', ')}` : 'running (no models reported)',
+                    ),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'primary',
+                      style: 'padding:4px 10px;font-size:11px',
+                      onclick: () => handlers.onUseDetected(d),
+                    },
+                    'Use',
+                  ),
+                ),
+              )
+            : [
+                h(
+                  'div',
+                  { style: 'font-size:12px;color:#c9d8ff' },
+                  'No local servers responded on ports 8000 (vLLM), 11434 (Ollama), or 1234 (LM Studio).',
+                ),
+              ]),
+        )
+      : null,
+  );
+
+  let testBanner = null;
+  if (testing) {
+    testBanner = h('div', { class: 'dm-test-result pending' }, '⚡ Testing connection…');
+  } else if (testResult) {
+    testBanner = h(
+      'div',
+      { class: `dm-test-result ${testResult.ok ? 'ok' : 'err'}` },
+      testResult.ok
+        ? `✓ Connected to ${testResult.model} in ${testResult.latencyMs}ms — reply: "${testResult.reply || 'OK'}"`
+        : `✕ Failed (${testResult.latencyMs || 0}ms): ${testResult.error || 'Unknown error'}`,
+    );
+  }
+
+  const dialog = h(
+    'div',
+    { class: 'ff-modal dm-modal', onclick: (e) => e.stopPropagation() },
+    h(
+      'div',
+      { class: 'dm-modal-head' },
+      h(
+        'div',
+        {},
+        h('h2', {}, '⚙ DM Brain / Provider Settings'),
+        h('div', { class: 'dm-modal-sub' }, 'Bring your own API key, grab a free tier key, or run a free local model. Changes apply immediately.'),
+      ),
+      h('button', { type: 'button', class: 'ghost', onclick: handlers.onClose }, '✕ Close'),
+    ),
+    active
+      ? h('div', { class: 'dm-active-pill' }, `Active DM: ${active.name} · ${active.model}`)
+      : null,
+    provGrid,
+    infoRow,
+    h(
+      'div',
+      { class: 'dm-form-grid' },
+      h(
+        'div',
+        { class: 'dm-field' },
+        h('label', { for: 'dm-model-input' }, 'Model'),
+        modelInput,
+        localModelSelect,
+      ),
+      h(
+        'div',
+        { class: 'dm-field' },
+        h('label', { for: 'dm-baseurl-input' }, 'Base URL'),
+        baseUrlInput,
+      ),
+      h(
+        'div',
+        { class: 'dm-field' },
+        h(
+          'label',
+          { for: 'dm-apikey-input' },
+          h('span', {}, 'API Key'),
+          h('span', { class: 'dm-key-hint' }, keyHintText),
+        ),
+        h(
+          'div',
+          { class: 'dm-key-row' },
+          keyInput,
+          hasSavedKey
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'ghost',
+                  onclick: handlers.onClearKey,
+                  title: 'Remove the stored API key for this provider',
+                },
+                'Clear key',
+              )
+            : null,
+        ),
+      ),
+    ),
+    localSection,
+    testBanner,
+    h(
+      'div',
+      { class: 'dm-modal-actions' },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'ghost',
+          disabled: testing || saving ? 'disabled' : null,
+          onclick: handlers.onTest,
+        },
+        testing ? '⚡ Testing…' : '⚡ Test Connection',
+      ),
+      h(
+        'div',
+        { class: 'dm-modal-actions-right' },
+        h('button', { type: 'button', class: 'ghost', onclick: handlers.onClose }, 'Cancel'),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'primary',
+            disabled: saving ? 'disabled' : null,
+            onclick: handlers.onSave,
+          },
+          saving ? 'Saving…' : 'Save Settings',
+        ),
+      ),
+    ),
+  );
+
+  root.onclick = handlers.onClose;
+  root.replaceChildren(dialog);
+}
