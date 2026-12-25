@@ -901,6 +901,7 @@ export function setInCombat(on) {
 
 function badgeClass(badge) {
   const b = String(badge || '').toLowerCase();
+  if (b.includes('limited')) return 'limited';
   if (b.includes('free tier')) return 'free-tier';
   if (b.includes('local')) return 'local';
   return 'byok';
@@ -947,6 +948,7 @@ export function renderDmSettingsModal(root, modalState, handlers) {
         },
         h('div', { class: 'dm-prov-name' }, p.name),
         h('span', { class: `dm-badge-pill ${badgeClass(p.badge)}` }, p.badge),
+        p.description ? h('span', { class: `dm-prov-desc${p.id === 'community' ? ' highlight' : ''}` }, p.description) : null,
       ),
     ),
   );

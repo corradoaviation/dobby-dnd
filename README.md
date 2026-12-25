@@ -8,7 +8,7 @@ A browser-based tabletop RPG powered by an AI Dungeon Master (**Dobby**) with gr
 - **Tactical Grid Combat + FF Flair:** Server-authoritative D&D rules engine (`public/js/rules.js`) with turn timeline, Limit Break gauge, blue command windows, floating damage numbers, animated effects, and a combat **Item** menu.
 - **Character Sheet & Individual Equipment:** Inspect derived stats, attributes, and abilities, and equip/unequip individual gear across 5 slots (**weapon**, **offhand**, **head**, **body**, **accessory**) with live stat updates and FF-style level-up upgrade picks.
 - **Journal & Live Table Edits:** Track active Quests and NPCs in the sidebar, prefix any message with `!` for instant director edits (grant loot, heal, spawn a fight), and **Undo** any turn.
-- **Multi-Provider DM Brain:** Plug in a free API key (**OpenRouter**, **Groq**, **Google Gemini**), bring your own key (**xAI Grok**, **OpenAI**, **Anthropic Claude**, or any OpenAI-compatible endpoint), or auto-detect a free local model (**Ollama**, **LM Studio**, **vLLM**) right inside the browser UI — with live token streaming.
+- **Multi-Provider DM Brain:** Start instantly with the zero-key **Free Community DM** (free but limited), or plug in a free API key (**OpenRouter**, **Groq**, **Google Gemini**), bring your own key (**xAI Grok**, **OpenAI**, **Anthropic Claude**, or any OpenAI-compatible endpoint), or auto-detect a free local model (**Ollama**, **LM Studio**, **vLLM**) right inside the browser UI — with live token streaming.
 - **Art & Looping Soundtrack:** 10 painted scene backdrops, 10 textured battle-map tilesets, 15 monster portraits, WebAudio sound effects, and 5 seamless crossfading RPG music tracks (`tavern`, `exploration`, `battle`, `boss`, `victory`).
 
 ## Quick Start (3 Steps)
@@ -28,6 +28,7 @@ npm start
 ```
 
 Once open, click **⚙ DM** in the top bar to pick your Dungeon Master brain:
+- **Free Community DM (zero setup, free but limited):** Pick **Free Community DM** — no API key, no install. It runs on a shared, rate-limited Cloudflare Workers AI proxy with a smaller model (10 requests/min per player, shorter replies), so it is **free but limited**: great for trying the game out, not for full campaigns.
 - **Free Cloud Tier (30 seconds, no credit card):** Pick **OpenRouter** (`:free` models), **Groq**, or **Google Gemini** and click **Get a free key →** right inside the modal.
 - **Free & Offline Local Model:** Run **Ollama**, **LM Studio**, or **vLLM** on your machine and click **🔍 Detect Local Models**.
 - **Bring Your Own Key (BYOK):** Supports **xAI (Grok)**, **OpenAI**, **Anthropic (Claude)**, or any **Custom OpenAI-Compatible** URL.
@@ -38,6 +39,7 @@ Click **⚡ Test Connection** and **Save Settings** — your API key is stored l
 
 | Provider | Tier | Default Model |
 |----------|------|---------------|
+| Free Community DM | Free · Limited (no key, rate-limited) | `@cf/meta/llama-3.1-8b-instruct-fast` |
 | Local vLLM | Local / Free | `qwen3.8-27b-vision` |
 | Ollama | Local / Free | `llama3.1:8b` |
 | LM Studio | Local / Free | `local-model` |
@@ -48,6 +50,8 @@ Click **⚡ Test Connection** and **Save Settings** — your API key is stored l
 | OpenAI | BYOK | `gpt-4.1-mini` |
 | Anthropic (Claude) | BYOK | `claude-3-5-haiku-latest` |
 | Custom OpenAI-Compatible | BYOK | User-defined |
+
+The **Free Community DM** is an optional shared demo proxy (see [`worker/README.md`](worker/README.md) for how it works and how to self-host your own). It is free but limited.
 
 ## Configuration (Optional)
 

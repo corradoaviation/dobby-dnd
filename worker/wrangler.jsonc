@@ -1,0 +1,10 @@
+{
+  // Free Community DM proxy for Dobby's D&D — Cloudflare Workers AI, free tier.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dobby-dnd-free-dm",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-25",
+  "ai": { "binding": "AI" },
+  "workers_dev": true,
+  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "7101", "simple": { "limit": 10, "period": 60 } }]
+}

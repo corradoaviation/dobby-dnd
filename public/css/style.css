@@ -442,6 +442,9 @@ body:not(.mode-play) .play-only { display: none; }
 .dm-badge-pill { display: inline-block; align-self: flex-start; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 99px; }
 .dm-badge-pill.free-tier { background: rgba(63, 185, 80, 0.25); color: #8ff0a4; border: 1px solid rgba(63, 185, 80, 0.5); }
 .dm-badge-pill.local { background: rgba(88, 166, 255, 0.25); color: #9bcaff; border: 1px solid rgba(88, 166, 255, 0.5); }
+.dm-badge-pill.limited { background: rgba(255, 159, 67, 0.22); color: #ffc58a; border: 1px solid rgba(255, 159, 67, 0.55); }
+.dm-prov-desc { font-size: 11px; line-height: 1.35; color: #b9c9f2; }
+.dm-prov-desc.highlight { color: #ffd9b0; font-weight: 600; }
 .dm-badge-pill.byok { background: rgba(242, 201, 76, 0.2); color: #ffe58f; border: 1px solid rgba(242, 201, 76, 0.45); }
 .dm-prov-info { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: rgba(6, 15, 44, 0.55); border: 1px solid rgba(210, 226, 255, 0.22); border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; font-size: 12px; color: #d8e5ff; }
 .dm-signup-link { color: #ffe58f; font-weight: 700; text-decoration: none; white-space: nowrap; padding: 4px 10px; border-radius: 6px; background: rgba(255, 229, 143, 0.14); border: 1px solid rgba(255, 229, 143, 0.45); }
